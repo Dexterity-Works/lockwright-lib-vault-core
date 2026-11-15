@@ -64,6 +64,12 @@ let isEncryptionInitialized = false
 let vaultsInstance
 let isVaultsInitialized = false
 
+// A storage failure inside Autobase, per store, until that store opens again.
+/** @type {Record<'vaults' | 'encryption' | 'active', { code: string, message: string } | null>} */
+const storageErrors = { vaults: null, encryption: null, active: null }
+/** @type {((payload: { store: string, code: string, message: string }) => void) | null} */
+let storageErrorListener = null
+
 // Separate from the writer keypair so signMessage can't forge hypercore
 // block signatures. Derived from the store so it persists across restarts.
 let personalKeyPair = null
@@ -481,6 +487,77 @@ export const buildPath = (path) => {
 }
 
 /**
+ * @param {(payload: { store: string, code: string, message: string }) => void} listener
+ */
+export const setStorageErrorListener = (listener) => {
+  storageErrorListener = listener
+}
+
+/**
+ * @param {'vaults' | 'encryption' | 'active'} store
+ * @returns {{ code: string, message: string } | null}
+ */
+export const getStorageError = (store) => storageErrors[store]
+
+const isCorruption = (error) =>
+  [error, error?.cause].some(
+    (e) =>
+      e?.code === 'EIO' ||
+      /corruption|checksum mismatch/i.test(String(e?.message))
+  )
+
+// The guard error for a store: its storage failure if it has one.
+const notOpenError = (store, message) => {
+  const failure = storageErrors[store]
+  if (!failure) return new Error(message)
+  const error = new Error(`${failure.code}: ${failure.message}`)
+  error.code = failure.code
+  return error
+}
+
+// Autobase throws on a microtask when its base has no 'error' listener,
+// which aborts the worklet. Record the failure on the store that owns the
+// instance, close that store and tell the clients, once.
+const handleStorageError = (instance, error) => {
+  const store =
+    instance === vaultsInstance
+      ? 'vaults'
+      : instance === encryptionInstance
+        ? 'encryption'
+        : instance === activeVaultInstance
+          ? 'active'
+          : null
+
+  if (!store) {
+    workletLogger.error('Storage error on a store not in use', error)
+    return
+  }
+  if (storageErrors[store]) return
+
+  const failure = {
+    code: isCorruption(error) ? 'STORAGE_CORRUPT' : 'STORAGE_ERROR',
+    message: error?.cause?.message || error?.message || String(error)
+  }
+  storageErrors[store] = failure
+  workletLogger.error(`Storage error on ${store}`, failure)
+
+  const close = {
+    vaults: closeVaultsInstance,
+    encryption: encryptionClose,
+    active: closeActiveVaultInstance
+  }[store]
+  close().catch((closeError) => {
+    workletLogger.error(`Closing ${store} after a storage error`, closeError)
+  })
+
+  try {
+    storageErrorListener?.({ store, ...failure })
+  } catch {
+    // a client listener must not break the handler
+  }
+}
+
+/**
  * @param {Object} params
  * @param {string} params.path
  * @param {string | undefined} params.encryptionKey
@@ -515,6 +592,7 @@ export const initInstance = async ({ path, hashedPassword, encryptionKey }) => {
         : undefined,
       relayThrough: conf.current.blindRelays
     })
+    instance.base.on('error', (error) => handleStorageError(instance, error))
 
     await instance.ready()
 
@@ -567,6 +645,7 @@ export const initInstanceWithNewBlindEncryption = async ({
       ),
       relayThrough: conf.current.blindRelays
     })
+    instance.base.on('error', (error) => handleStorageError(instance, error))
 
     await instance.ready()
 
@@ -627,6 +706,7 @@ export const initActiveVaultInstance = async ({ id, encryptionKey }) => {
     })
 
     isActiveVaultInitialized = true
+    storageErrors.active = null
 
     // cache last init params for restart
     lastActiveVaultId = id
@@ -707,6 +787,7 @@ export const masterVaultInit = async ({ encryptionKey, hashedPassword }) => {
   })
 
   isVaultsInitialized = true
+  storageErrors.vaults = null
 }
 
 /**
@@ -731,6 +812,7 @@ export const masterVaultInitWithNewBlindEncryption = async ({
   })
 
   isVaultsInitialized = true
+  storageErrors.vaults = null
 }
 
 /**
@@ -746,6 +828,7 @@ export const encryptionInit = async () => {
   await encryptionInstance.base.update()
 
   isEncryptionInitialized = true
+  storageErrors.encryption = null
 }
 
 /**
@@ -754,7 +837,7 @@ export const encryptionInit = async () => {
  */
 export const encryptionGet = async (key) => {
   if (!isEncryptionInitialized) {
-    throw new Error('Encryption not initialised')
+    throw notOpenError('encryption', 'Encryption not initialised')
   }
 
   const res = await encryptionInstance.get(key)
@@ -771,7 +854,7 @@ export const encryptionGet = async (key) => {
  */
 export const encryptionAdd = async (key, data) => {
   if (!isEncryptionInitialized) {
-    throw new Error('Encryption not initialised')
+    throw notOpenError('encryption', 'Encryption not initialised')
   }
 
   await encryptionInstance.add(key, JSON.stringify(data))
@@ -816,7 +899,10 @@ export const closeVaultsInstance = async () => {
 export const getPersonalKeyPair = async () => {
   if (personalKeyPair) return personalKeyPair
   if (!isVaultsInitialized) {
-    throw new Error('getPersonalKeyPair: master vault not initialised')
+    throw notOpenError(
+      'vaults',
+      'getPersonalKeyPair: master vault not initialised'
+    )
   }
   personalKeyPair = await vaultsInstance.store.createKeyPair(
     'pearpass-personal-id'
@@ -832,7 +918,7 @@ export const getPersonalKeyPair = async () => {
  */
 export const activeVaultAdd = async (key, data, file, fileName) => {
   if (!isActiveVaultInitialized) {
-    throw new Error('Vault not initialised')
+    throw notOpenError('active', 'Vault not initialised')
   }
   try {
     await activeVaultInstance.add(key, JSON.stringify(data), file)
@@ -907,7 +993,7 @@ export const activeVaultAdd = async (key, data, file, fileName) => {
  */
 export const vaultsGet = async (key) => {
   if (!isVaultsInitialized) {
-    throw new Error('Vaults not initialised')
+    throw notOpenError('vaults', 'Vaults not initialised')
   }
 
   const res = await vaultsInstance.get(key)
@@ -931,7 +1017,7 @@ export const vaultsGet = async (key) => {
  */
 export const vaultsAdd = async (key, data) => {
   if (!isVaultsInitialized) {
-    throw new Error('Vault not initialised')
+    throw notOpenError('vaults', 'Vault not initialised')
   }
 
   await vaultsInstance.add(key, JSON.stringify(data))
@@ -943,7 +1029,7 @@ export const vaultsAdd = async (key, data) => {
  */
 export const vaultsRemove = async (key) => {
   if (!isVaultsInitialized) {
-    throw new Error('Vaults not initialised')
+    throw notOpenError('vaults', 'Vaults not initialised')
   }
   if (!key) throw new Error('vaultsRemove: key is required')
 
@@ -956,7 +1042,7 @@ export const vaultsRemove = async (key) => {
  */
 export const signMessage = async (messageHex) => {
   if (!isVaultsInitialized) {
-    throw new Error('Vaults not initialised')
+    throw notOpenError('vaults', 'Vaults not initialised')
   }
   const { secretKey } = await getPersonalKeyPair()
   const message = b4a.from(messageHex, 'hex')
@@ -988,7 +1074,7 @@ export const verifySignature = (messageHex, signatureHex, publicKeyHex) => {
  */
 export const vaultsFind = async (options = {}) => {
   if (!isVaultsInitialized) {
-    throw new Error('Vaults not initialised')
+    throw notOpenError('vaults', 'Vaults not initialised')
   }
 
   const stream = await vaultsInstance.list()
@@ -1027,7 +1113,7 @@ export const removeVault = async (vaultId) => {
     throw new Error('vaultId is required')
   }
   if (!isVaultsInitialized) {
-    throw new Error('Vaults not initialised')
+    throw notOpenError('vaults', 'Vaults not initialised')
   }
 
   if (lastActiveVaultId === vaultId) {
@@ -1070,7 +1156,7 @@ export const removeVault = async (vaultId) => {
  */
 export const activeVaultGetFile = async (key) => {
   if (!isActiveVaultInitialized) {
-    throw new Error('Vault not initialised')
+    throw notOpenError('active', 'Vault not initialised')
   }
 
   const res = await activeVaultInstance.get(key)
@@ -1083,7 +1169,7 @@ export const activeVaultGetFile = async (key) => {
  */
 export const activeVaultRemoveFile = async (key) => {
   if (!isActiveVaultInitialized) {
-    throw new Error('Vault not initialised')
+    throw notOpenError('active', 'Vault not initialised')
   }
 
   await activeVaultInstance.remove(key)
@@ -1095,7 +1181,7 @@ export const activeVaultRemoveFile = async (key) => {
  */
 export const vaultRemove = async (key) => {
   if (!isActiveVaultInitialized) {
-    throw new Error('Vault not initialised')
+    throw notOpenError('active', 'Vault not initialised')
   }
 
   await activeVaultInstance.remove(key)
@@ -1141,7 +1227,7 @@ export const vaultRemove = async (key) => {
  */
 export const vaultRemoveWriter = async (writerKey) => {
   if (!isActiveVaultInitialized) {
-    throw new Error('Vault not initialised')
+    throw notOpenError('active', 'Vault not initialised')
   }
   if (!writerKey) {
     throw new Error('writerKey is required')
@@ -1158,7 +1244,7 @@ export const vaultRemoveWriter = async (writerKey) => {
  */
 export const vaultsList = async (filterKey) => {
   if (!isVaultsInitialized) {
-    throw new Error('Vaults not initialised')
+    throw notOpenError('vaults', 'Vaults not initialised')
   }
 
   return collectValuesByFilter(
@@ -1172,7 +1258,7 @@ export const vaultsList = async (filterKey) => {
  */
 export const activeVaultList = async (filterKey, options = {}) => {
   if (!isActiveVaultInitialized) {
-    throw new Error('Vault not initialised')
+    throw notOpenError('active', 'Vault not initialised')
   }
 
   const includeOtpCodes = options.includeOtpCodes !== false
@@ -1217,7 +1303,7 @@ export const activeVaultList = async (filterKey, options = {}) => {
  */
 export const activeVaultGetWriterKey = () => {
   if (!isActiveVaultInitialized) {
-    throw new Error('Vault not initialised')
+    throw notOpenError('active', 'Vault not initialised')
   }
   return b4a.toString(activeVaultInstance.writerKey, 'hex')
 }
@@ -1242,7 +1328,7 @@ export const activeVaultFind = async ({
   reverse
 } = {}) => {
   if (!isActiveVaultInitialized) {
-    throw new Error('Vault not initialised')
+    throw notOpenError('active', 'Vault not initialised')
   }
 
   const stream = activeVaultInstance.base.view.find('@autopass/records', {
@@ -1285,7 +1371,7 @@ export const activeVaultFind = async ({
  */
 export const activeVaultGet = async (key) => {
   if (!isActiveVaultInitialized) {
-    throw new Error('Vault not initialised')
+    throw notOpenError('active', 'Vault not initialised')
   }
 
   const recordId = parseRecordIdFromKey(key)
@@ -1464,7 +1550,7 @@ export const closeAllInstances = async () => {
  */
 export const getBlindMirrors = async () => {
   if (!isActiveVaultInitialized) {
-    throw new Error('[getBlindMirrors]: Vault not initialised')
+    throw notOpenError('active', '[getBlindMirrors]: Vault not initialised')
   }
 
   const mirrors = await activeVaultInstance.getMirror()
@@ -1502,7 +1588,7 @@ const setMirrorMetadata = async (isDefault) => {
  */
 export const addBlindMirrors = async (mirrors) => {
   if (!isActiveVaultInitialized) {
-    throw new Error('[addBlindMirrors]: Vault not initialised')
+    throw notOpenError('active', '[addBlindMirrors]: Vault not initialised')
   }
 
   if (!Array.isArray(mirrors) || mirrors.length === 0) {
@@ -1521,7 +1607,7 @@ export const addBlindMirrors = async (mirrors) => {
  */
 export const removeBlindMirror = async (key) => {
   if (!isActiveVaultInitialized) {
-    throw new Error('[removeBlindMirror]: Vault not initialised')
+    throw notOpenError('active', '[removeBlindMirror]: Vault not initialised')
   }
 
   if (!key) {
@@ -1536,7 +1622,10 @@ export const removeBlindMirror = async (key) => {
  */
 export const addDefaultBlindMirrors = async () => {
   if (!isActiveVaultInitialized) {
-    throw new Error('[addDefaultBlindMirrors]: Vault not initialised')
+    throw notOpenError(
+      'active',
+      '[addDefaultBlindMirrors]: Vault not initialised'
+    )
   }
 
   await Promise.all(
@@ -1552,7 +1641,10 @@ export const addDefaultBlindMirrors = async () => {
  */
 export const removeAllBlindMirrors = async () => {
   if (!isActiveVaultInitialized) {
-    throw new Error('[removeAllBlindMirrors]: Vault not initialised')
+    throw notOpenError(
+      'active',
+      '[removeAllBlindMirrors]: Vault not initialised'
+    )
   }
 
   const currentMirrors = await activeVaultInstance.getMirror()
@@ -1749,7 +1841,7 @@ export const writeAndEncryptJobFile = async (jobs) => {
  */
 const activeVaultGetRaw = async (key) => {
   if (!isActiveVaultInitialized) {
-    throw new Error('Vault not initialised')
+    throw notOpenError('active', 'Vault not initialised')
   }
 
   const res = await activeVaultInstance.get(key)
@@ -1816,7 +1908,7 @@ export const enrichRecordForClient = (record, options = {}) => {
  */
 export const generateOtpCodesByIds = async (recordIds) => {
   if (!isActiveVaultInitialized) {
-    throw new Error('Vault not initialised')
+    throw notOpenError('active', 'Vault not initialised')
   }
 
   const results = []
@@ -1853,7 +1945,7 @@ export const generateOtpCodesByIds = async (recordIds) => {
  */
 export const generateHotpNext = async (recordId) => {
   if (!isActiveVaultInitialized) {
-    throw new Error('Vault not initialised')
+    throw notOpenError('active', 'Vault not initialised')
   }
 
   const v2 = await activeVaultGetRaw(recordKeyV2(recordId))
@@ -1885,7 +1977,7 @@ export const generateHotpNext = async (recordId) => {
  */
 export const addOtpToRecord = async (recordId, otpInput) => {
   if (!isActiveVaultInitialized) {
-    throw new Error('Vault not initialised')
+    throw notOpenError('active', 'Vault not initialised')
   }
 
   const v2 = await activeVaultGetRaw(recordKeyV2(recordId))
@@ -1907,7 +1999,7 @@ export const addOtpToRecord = async (recordId, otpInput) => {
  */
 export const removeOtpFromRecord = async (recordId) => {
   if (!isActiveVaultInitialized) {
-    throw new Error('Vault not initialised')
+    throw notOpenError('active', 'Vault not initialised')
   }
 
   const v2 = await activeVaultGetRaw(recordKeyV2(recordId))
@@ -1928,7 +2020,7 @@ export const removeOtpFromRecord = async (recordId) => {
  */
 export const findOtpDuplicates = async ({ secret, excludeRecordId } = {}) => {
   if (!isActiveVaultInitialized) {
-    throw new Error('Vault not initialised')
+    throw notOpenError('active', 'Vault not initialised')
   }
 
   if (!secret) return []
@@ -1960,7 +2052,7 @@ export const findOtpDuplicates = async ({ secret, excludeRecordId } = {}) => {
  */
 export const exportOtpRecords = async () => {
   if (!isActiveVaultInitialized) {
-    throw new Error('Vault not initialised')
+    throw notOpenError('active', 'Vault not initialised')
   }
 
   const entries = await collectEntriesByFilter(

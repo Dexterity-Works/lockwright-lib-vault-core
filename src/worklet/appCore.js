@@ -24,6 +24,8 @@ import {
   getIsActiveVaultInitialized,
   getIsEncryptionInitialized,
   getIsVaultsInitialized,
+  getStorageError,
+  setStorageErrorListener,
   getVaultsInstance,
   initActiveVaultInstance,
   initListener,
@@ -218,7 +220,14 @@ export const handleRpcCommand = async (req) => {
       break
 
     case API.MASTER_VAULT_GET_STATUS:
-      req.reply(JSON.stringify({ data: { status: getIsVaultsInitialized() } }))
+      req.reply(
+        JSON.stringify({
+          data: {
+            status: getIsVaultsInitialized(),
+            storageError: getStorageError('vaults')
+          }
+        })
+      )
 
       break
 
@@ -491,7 +500,12 @@ export const handleRpcCommand = async (req) => {
 
     case API.ACTIVE_VAULT_GET_STATUS:
       req.reply(
-        JSON.stringify({ data: { status: getIsActiveVaultInitialized() } })
+        JSON.stringify({
+          data: {
+            status: getIsActiveVaultInitialized(),
+            storageError: getStorageError('active')
+          }
+        })
       )
 
       break
@@ -859,7 +873,12 @@ export const handleRpcCommand = async (req) => {
 
     case API.ENCRYPTION_GET_STATUS:
       req.reply(
-        JSON.stringify({ data: { status: getIsEncryptionInitialized() } })
+        JSON.stringify({
+          data: {
+            status: getIsEncryptionInitialized(),
+            storageError: getStorageError('encryption')
+          }
+        })
       )
 
       break
@@ -1498,5 +1517,8 @@ export const createRPC = (ipc) => {
     }
   })
   wirePersonalSwarmEnvelopeListener()
+  setStorageErrorListener((payload) => {
+    rpc?.request(API.ON_STORAGE_ERROR).send(JSON.stringify(payload))
+  })
   return rpc
 }

@@ -108,7 +108,7 @@ jest.mock('autopass', () => {
     core: {
       ready: jest.fn().mockResolvedValue()
     },
-    base: {
+    base: Object.assign(new (require('events').EventEmitter)(), {
       update: (...args) => globalThis.__mockAutopassUpdate(...args),
       view: {
         flush: jest.fn().mockResolvedValue(),
@@ -119,7 +119,7 @@ jest.mock('autopass', () => {
       local: {
         keyPair: mockMakeKeyPairFromSeed(Buffer.alloc(32, 0x11))
       }
-    },
+    }),
     store: {
       createKeyPair: jest.fn(async (name) => {
         const seed = Buffer.alloc(32)
@@ -257,6 +257,9 @@ global.Bare = {
   platform: 'posix' // Unix-like for tests
 }
 
+import { EventEmitter } from 'events'
+
+import Autopass from 'autopass'
 import bareFs from 'bare-fs'
 
 import * as appDeps from './appDeps'
@@ -999,5 +1002,118 @@ describe('appDeps module functions (excluding encryption)', () => {
       expect(enriched.otpPublic).not.toHaveProperty('currentCode')
       expect(enriched.otpPublic).not.toHaveProperty('timeRemaining')
     })
+  })
+})
+
+// #54: Autobase's drain loop sends every error to _onError. With no 'error'
+// listener on the Autobase it throws on a microtask (autobase 7.28.1
+// index.js:832-853, crashSoon at :2229), which lands in the worklet's
+// uncaughtException handler and aborts. A RocksDB write that fails on a
+// corrupt block takes that path. Model the base as Autobase does it.
+describe('a storage error inside Autobase (#54)', () => {
+  let autopassImpl
+
+  const rocksError = () => {
+    const cause = new Error(
+      'block checksum mismatch: stored = 143101270, computed = 1849269408, type = 4 in vaults/db/000439.sst offset 32683'
+    )
+    cause.code = 'EIO'
+    return new Error('Batch was not applied', { cause })
+  }
+
+  beforeEach(async () => {
+    autopassImpl = Autopass.getMockImplementation()
+    Autopass.mockImplementation((store, opts) => {
+      const instance = autopassImpl(store, opts)
+      const base = Object.assign(new EventEmitter(), instance.base)
+      base._onError = (err) => {
+        if (base.listenerCount('error') === 0) throw err
+        base.emit('error', err)
+      }
+      instance.base = base
+      return instance
+    })
+    await appDeps.setStoragePath('/home/testuser/vaultdata')
+    await appDeps.masterVaultInit({
+      encryptionKey: 'key',
+      hashedPassword: 'pw'
+    })
+  })
+
+  afterEach(async () => {
+    await appDeps.closeAllInstances().catch(() => {})
+    Autopass.mockImplementation(autopassImpl)
+  })
+
+  test('the active vault handles it instead of crashing the worklet', async () => {
+    const vault = await appDeps.initActiveVaultInstance({
+      id: 'vault1',
+      encryptionKey: 'key'
+    })
+
+    expect(() => vault.base._onError(rocksError())).not.toThrow()
+  })
+
+  test('the master vaults store handles it too', () => {
+    const vaults = appDeps.getVaultsInstance()
+
+    expect(() => vaults.base._onError(rocksError())).not.toThrow()
+  })
+
+  test('the encryption store handles it too', async () => {
+    await appDeps.encryptionInit()
+    const encryption = appDeps.getEncryptionInstance()
+
+    expect(() => encryption.base._onError(rocksError())).not.toThrow()
+  })
+
+  test('the failed store reports STORAGE_CORRUPT once, rejects calls, and the others keep working', async () => {
+    const listener = jest.fn()
+    appDeps.setStorageErrorListener(listener)
+    const vault = await appDeps.initActiveVaultInstance({
+      id: 'vault1',
+      encryptionKey: 'key'
+    })
+
+    vault.base._onError(rocksError())
+    vault.base._onError(rocksError())
+    await new Promise((resolve) => setImmediate(resolve))
+
+    expect(appDeps.getStorageError('active')).toEqual({
+      code: 'STORAGE_CORRUPT',
+      message: expect.stringContaining('block checksum mismatch')
+    })
+    expect(listener).toHaveBeenCalledTimes(1)
+    expect(listener).toHaveBeenCalledWith({
+      store: 'active',
+      code: 'STORAGE_CORRUPT',
+      message: expect.stringContaining('block checksum mismatch')
+    })
+    await expect(
+      appDeps.activeVaultAdd('record/1', { id: '1' })
+    ).rejects.toMatchObject({ code: 'STORAGE_CORRUPT' })
+    expect(appDeps.getStorageError('vaults')).toBeNull()
+    await expect(appDeps.vaultsGet('vault/1')).resolves.toBeDefined()
+
+    appDeps.setStorageErrorListener(null)
+  })
+
+  test('another error is STORAGE_ERROR, and reopening the store clears it', async () => {
+    const vaults = appDeps.getVaultsInstance()
+
+    vaults.base._onError(new Error('something else'))
+    await new Promise((resolve) => setImmediate(resolve))
+
+    expect(appDeps.getStorageError('vaults')).toEqual({
+      code: 'STORAGE_ERROR',
+      message: 'something else'
+    })
+    expect(appDeps.getIsVaultsInitialized()).toBe(false)
+
+    await appDeps.masterVaultInit({
+      encryptionKey: 'key',
+      hashedPassword: 'pw'
+    })
+    expect(appDeps.getStorageError('vaults')).toBeNull()
   })
 })

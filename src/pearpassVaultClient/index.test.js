@@ -1,5 +1,7 @@
 import EventEmitter from 'events'
 
+import RPC from 'bare-rpc'
+
 import { PearpassVaultClient } from './index'
 import { API } from '../worklet/api'
 
@@ -27,6 +29,7 @@ jest.mock('../utils/sendFileStream', () => ({
 jest.mock('../worklet/api', () => ({
   API: {
     ON_UPDATE: 'ON_UPDATE',
+    ON_STORAGE_ERROR: 'ON_STORAGE_ERROR',
     STORAGE_PATH_SET: 'STORAGE_PATH_SET',
     MASTER_VAULT_INIT: 'MASTER_VAULT_INIT',
     MASTER_VAULT_GET_STATUS: 'MASTER_VAULT_GET_STATUS',
@@ -334,6 +337,22 @@ describe('PearpassVaultClient', () => {
     })
     client.emit('update')
     expect(updateSpy).toHaveBeenCalled()
+  })
+
+  it('emits storage-error with the payload of ON_STORAGE_ERROR', () => {
+    const c = new PearpassVaultClient(ipcMock, undefined)
+    const handler = RPC.mock.calls[RPC.mock.calls.length - 1][1]
+    const spy = jest.fn()
+    c.on('storage-error', spy)
+    const payload = {
+      store: 'active',
+      code: 'STORAGE_CORRUPT',
+      message: 'block checksum mismatch'
+    }
+
+    handler({ command: 'ON_STORAGE_ERROR', data: JSON.stringify(payload) })
+
+    expect(spy).toHaveBeenCalledWith(payload)
   })
 
   it('uses injected logger when provided', () => {
