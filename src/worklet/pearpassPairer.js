@@ -81,6 +81,21 @@ export class PearPassPairer {
         // Ignore close errors
       }
 
+      // After onadd, the pairer's close does not reach the Autopass it built
+      // or its swarm (Autopass 3.3 closes this.base, which it never sets).
+      // Close them before the store they run on.
+      try {
+        await pair?.pass?.swarm?.destroy()
+      } catch {
+        // Ignore close errors
+      }
+
+      try {
+        await pair?.pass?.close()
+      } catch {
+        // Ignore close errors
+      }
+
       try {
         await store?.close()
       } catch {
