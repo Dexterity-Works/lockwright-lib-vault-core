@@ -271,26 +271,13 @@ class MasterPasswordManager {
     }
     await encryptionAdd(ROTATION_KEY, rotation)
 
-    try {
-      await this.completeRotation({
-        rotation,
-        vaultKey: currentVaultKey,
-        newHashedPassword,
-        currentHashedPassword,
-        activeVaultId
-      })
-    } catch (error) {
-      // Leave the catalog closed so the next unlock takes the path that
-      // finishes the change.
-      if (getIsVaultsInitialized()) {
-        try {
-          await closeVaultsInstance()
-        } catch {
-          // the change's error is the one to report
-        }
-      }
-      throw error
-    }
+    await this.completeRotation({
+      rotation,
+      vaultKey: currentVaultKey,
+      newHashedPassword,
+      currentHashedPassword,
+      activeVaultId
+    })
 
     return {
       hashedPassword: newHashedPassword,
@@ -361,8 +348,24 @@ class MasterPasswordManager {
   }
 
   // Every step is safe to repeat: a store already under the new password
-  // opens as it is.
-  async completeRotation({
+  // opens as it is. On a throw the catalog is closed, so the next unlock
+  // takes the path that finishes the change instead of finding it open.
+  async completeRotation(params) {
+    try {
+      await this.rewrapEverything(params)
+    } catch (error) {
+      if (getIsVaultsInitialized()) {
+        try {
+          await closeVaultsInstance()
+        } catch {
+          // the change's error is the one to report
+        }
+      }
+      throw error
+    }
+  }
+
+  async rewrapEverything({
     rotation,
     vaultKey,
     newHashedPassword,

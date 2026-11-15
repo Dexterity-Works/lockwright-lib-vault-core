@@ -180,6 +180,29 @@ describe('#132 an interrupted master-password change', () => {
     await expectAllVaultsOpen(ids)
   })
 
+  test('a resumed change that stops again leaves the catalog closed for the next unlock', async () => {
+    const ids = await setUp(3)
+    await unlock(OLD)
+    failAtVault(2)
+    await expect(
+      masterPasswordManager.updateMasterPassword({
+        currentPassword: OLD,
+        newPassword: NEW
+      })
+    ).rejects.toThrow('stopped')
+    jest.restoreAllMocks()
+    await lock()
+
+    failAtVault(2)
+    await expect(unlock(NEW)).rejects.toThrow('stopped')
+    expect(appDeps.getIsVaultsInitialized()).toBe(false)
+    jest.restoreAllMocks()
+
+    await unlock(NEW)
+    await expectAllVaultsOpen(ids)
+    expect(await appDeps.encryptionGet('masterPasswordRotation')).toBeNull()
+  })
+
   test('an uninterrupted change leaves no pending record', async () => {
     const ids = await setUp(2)
     await unlock(OLD)
