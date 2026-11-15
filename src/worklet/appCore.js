@@ -6,7 +6,6 @@ import Suspendify from 'suspendify'
 import { API, API_BY_VALUE } from './api'
 import {
   activeVaultAdd,
-  activeVaultFind,
   activeVaultGet,
   activeVaultGetFile,
   activeVaultGetWriterKey,
@@ -63,12 +62,9 @@ import {
   addOtpToRecord,
   removeOtpFromRecord,
   findOtpDuplicates,
-  exportOtpRecords,
   getVaultMigrationStatus
 } from './appDeps'
-import { decryptAegisExport } from './decryptAegisExport'
 import { decryptBitwardenExport } from './decryptBitwardenExport'
-import { decryptProtonExport } from './decryptProtonExport'
 import { decryptVaultKey } from './decryptVaultKey'
 import { encryptVaultKeyWithHashedPassword } from './encryptVaultKeyWithHashedPassword'
 import { encryptVaultWithKey } from './encryptVaultWithKey'
@@ -299,20 +295,6 @@ export const handleRpcCommand = async (req) => {
         req.reply(
           JSON.stringify({
             error: `Error starting personal swarm: ${error}`
-          })
-        )
-      }
-
-      break
-
-    case API.PERSONAL_SWARM_CLOSE:
-      try {
-        await personalSwarmClose()
-        req.reply(JSON.stringify({ data: true }))
-      } catch (error) {
-        req.reply(
-          JSON.stringify({
-            error: `Error closing personal swarm: ${error}`
           })
         )
       }
@@ -586,21 +568,6 @@ export const handleRpcCommand = async (req) => {
         req.reply(
           JSON.stringify({
             error: `Error listing records from active vault: ${error}`
-          })
-        )
-      }
-
-      break
-
-    case API.ACTIVE_VAULT_FIND:
-      try {
-        const findResults = await activeVaultFind(requestData)
-
-        req.reply(JSON.stringify({ data: findResults }))
-      } catch (error) {
-        req.reply(
-          JSON.stringify({
-            error: `Error finding records in active vault: ${error}`
           })
         )
       }
@@ -1053,24 +1020,6 @@ export const handleRpcCommand = async (req) => {
 
       break
 
-    case API.ENCRYPTION_DECRYPT_PROTON_EXPORT:
-      try {
-        const decryptedData = decryptProtonExport(
-          requestData,
-          requestData.password
-        )
-
-        req.reply(JSON.stringify({ data: decryptedData }))
-      } catch (error) {
-        req.reply(
-          JSON.stringify({
-            error: `Error decrypting Proton export: ${error.message || error}`
-          })
-        )
-      }
-
-      break
-
     case API.ENCRYPTION_KEEPASS_ARGON2:
       try {
         const derivedKey = keepassArgon2(requestData)
@@ -1080,21 +1029,6 @@ export const handleRpcCommand = async (req) => {
         req.reply(
           JSON.stringify({
             error: `Error deriving KeePass key: ${error.message || error}`
-          })
-        )
-      }
-
-      break
-
-    case API.ENCRYPTION_DECRYPT_AEGIS_EXPORT:
-      try {
-        const decryptedData = decryptAegisExport(requestData)
-
-        req.reply(JSON.stringify({ data: decryptedData }))
-      } catch (error) {
-        req.reply(
-          JSON.stringify({
-            error: `Error decrypting Aegis export: ${error.message || error}`
           })
         )
       }
@@ -1327,21 +1261,6 @@ export const handleRpcCommand = async (req) => {
         req.reply(
           JSON.stringify({
             error: `Error finding OTP duplicates: ${error}`
-          })
-        )
-      }
-
-      break
-
-    case API.EXPORT_OTP_RECORDS:
-      try {
-        const otpRecords = await exportOtpRecords()
-
-        req.reply(JSON.stringify({ data: otpRecords }))
-      } catch (error) {
-        req.reply(
-          JSON.stringify({
-            error: `Error exporting OTP records: ${error}`
           })
         )
       }

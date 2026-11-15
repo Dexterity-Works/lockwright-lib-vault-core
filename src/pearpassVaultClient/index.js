@@ -545,25 +545,6 @@ export class PearpassVaultClient extends EventEmitter {
   }
 
   /**
-   * Range-scans records in the active vault by key.
-   * @param {{
-   *   gte?: { key: string },
-   *   lte?: { key: string },
-   *   gt?:  { key: string },
-   *   lt?:  { key: string },
-   *   limit?: number,
-   *   reverse?: boolean
-   * }} options
-   * @returns {Promise<Array<{ key: string, value: any }>>}
-   */
-  async activeVaultFind(options = {}) {
-    return this._handleRequest({
-      command: API.ACTIVE_VAULT_FIND,
-      data: options
-    })
-  }
-
-  /**
    * Returns the active vault's autobase writer key.
    * @returns {Promise<string>}
    */
@@ -577,13 +558,6 @@ export class PearpassVaultClient extends EventEmitter {
   async personalSwarmInit() {
     return this._handleRequest({
       command: API.PERSONAL_SWARM_INIT
-    })
-  }
-
-  /** @returns {Promise<void>} */
-  async personalSwarmClose() {
-    return this._handleRequest({
-      command: API.PERSONAL_SWARM_CLOSE
     })
   }
 
@@ -1030,21 +1004,6 @@ export class PearpassVaultClient extends EventEmitter {
   }
 
   /**
-   * @param {Object} params
-   * @param {string} params.password
-   * @param {number} params.version        - must be 1
-   * @param {string} params.salt           - base64-encoded 16-byte random salt
-   * @param {string} params.content        - base64-encoded [nonce(12) || ciphertext || tag(16)]
-   * @returns {Promise<string>} Decrypted UTF-8 plaintext (the vault JSON)
-   */
-  async decryptProtonExport(params) {
-    return this._handleRequest({
-      command: API.ENCRYPTION_DECRYPT_PROTON_EXPORT,
-      data: params
-    })
-  }
-
-  /**
    * Runs the Argon2 KDF for a KeePass (KDBX 4) database inside the Bare
    * worklet, keeping the memory-hard derivation off the React Native JS
    * thread. kdbxweb calls this via its `setArgon2Impl` hook.
@@ -1063,21 +1022,6 @@ export class PearpassVaultClient extends EventEmitter {
   async keepassArgon2(params) {
     return this._handleRequest({
       command: API.ENCRYPTION_KEEPASS_ARGON2,
-      data: params
-    })
-  }
-
-  /**
-   * @param {Object} params
-   * @param {Object[]} params.slots   - the export's `header.slots`
-   * @param {{ nonce: string, tag: string }} params.params - the export's `header.params` (hex)
-   * @param {string} params.db        - base64-encoded vault ciphertext (the export's `db`)
-   * @param {string} params.password  - the Aegis export password
-   * @returns {Promise<string>} the decrypted `db` as a UTF-8 JSON string
-   */
-  async decryptAegisExport(params) {
-    return this._handleRequest({
-      command: API.ENCRYPTION_DECRYPT_AEGIS_EXPORT,
       data: params
     })
   }
@@ -1115,19 +1059,6 @@ export class PearpassVaultClient extends EventEmitter {
     return this._handleRequest({
       command: API.FIND_OTP_DUPLICATES,
       data: params
-    })
-  }
-
-  /**
-   * @returns {Promise<Array<{
-   *   id: string,
-   *   type: string,
-   *   data: { title?: string, username?: string, otp: object }
-   * }>>}
-   */
-  async exportOtpRecords() {
-    return this._handleRequest({
-      command: API.EXPORT_OTP_RECORDS
     })
   }
 

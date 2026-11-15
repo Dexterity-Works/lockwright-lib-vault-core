@@ -341,21 +341,6 @@ export const checkMigrationCompleteness = (
 }
 
 /**
- * Build id → updatedAt index from record entries.
- * @param {Array<{ id?: string, updatedAt?: number }>} records
- * @returns {Map<string, number>}
- */
-export const buildRecordUpdatedAtIndex = (records) => {
-  const index = new Map()
-  for (const record of records) {
-    if (record?.id) {
-      index.set(record.id, Number(record.updatedAt) || 0)
-    }
-  }
-  return index
-}
-
-/**
  * @typedef {{
  *   getJson: (key: string) => Promise<object|null>,
  *   getWithFile: (key: string) => Promise<{ value: object|null, file: Buffer|null }>,
