@@ -257,7 +257,9 @@ global.Bare = {
   platform: 'posix' // Unix-like for tests
 }
 
+import Autopass from 'autopass'
 import bareFs from 'bare-fs'
+import Corestore from 'corestore'
 
 import * as appDeps from './appDeps'
 
@@ -748,10 +750,61 @@ describe('appDeps module functions (excluding encryption)', () => {
       })
 
       const { vaultId, encryptionKey } = await appDeps.pairActiveVault(
-        'vault-id/invite-code'
+        'aabbccddeeff00112233445566778899/invite-code'
       )
-      expect(vaultId).toBe('vault-id')
+      expect(vaultId).toBe('aabbccddeeff00112233445566778899')
       expect(encryptionKey).toBe('encryption-key')
+    })
+
+    // The id names the store dir vault/<id>. On NTFS/APFS an upper-case copy
+    // of a local id is the same dir, and Win32 drops trailing dots/spaces.
+    test.each([
+      ['upper case', 'AABBCCDDEEFF00112233445566778899'],
+      ['dot', '.'],
+      ['dot dot', '..'],
+      ['trailing dot', 'aabbccddeeff00112233445566778899.'],
+      ['trailing space', 'aabbccddeeff00112233445566778899 '],
+      ['upper-case uuid', 'A1B2C3D4-0000-4000-8000-00000000000A'],
+      ['empty', '']
+    ])(
+      'refuses an invite whose vault id is %s before opening a store',
+      async (_label, inviteVaultId) => {
+        await appDeps.setStoragePath('/home/testuser/vaultdata')
+        await appDeps.masterVaultInit({
+          encryptionKey: 'key',
+          hashedPassword: 'pw'
+        })
+        await appDeps.initActiveVaultInstance({
+          id: 'aabbccddeeff00112233445566778899',
+          encryptionKey: 'key'
+        })
+        Autopass.pair.mockClear()
+        Corestore.mockClear()
+
+        await expect(
+          appDeps.pairActiveVault(`${inviteVaultId}/invite-code`)
+        ).rejects.toMatchObject({ name: 'InvalidInviteVaultIdError' })
+        expect(Corestore).not.toHaveBeenCalled()
+        expect(Autopass.pair).not.toHaveBeenCalled()
+        expect(appDeps.getActiveVaultInstance()).toBeTruthy()
+      }
+    )
+
+    test('accepts a lowercase uuid vault id', async () => {
+      await appDeps.setStoragePath('/home/testuser/vaultdata')
+      await appDeps.masterVaultInit({
+        encryptionKey: 'key',
+        hashedPassword: 'pw'
+      })
+      const vaultsInst = appDeps.getVaultsInstance()
+      vaultsInst.get = jest.fn().mockResolvedValue({
+        value: JSON.stringify({ hashedPassword: 'hashed-pw' })
+      })
+
+      const { vaultId } = await appDeps.pairActiveVault(
+        'a1b2c3d4-0000-4000-8000-00000000000a/invite-code'
+      )
+      expect(vaultId).toBe('a1b2c3d4-0000-4000-8000-00000000000a')
     })
   })
 
