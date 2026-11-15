@@ -15,7 +15,7 @@ import {
   filterDuplicateRecords,
   toExportableOtpRecords
 } from './otp/index'
-import { PearPassPairer } from './pearpassPairer'
+import { PearPassPairer, VaultStoreNotEmptyError } from './pearpassPairer'
 import { RateLimiter } from './rateLimiter'
 import { workletLogger } from './utils/workletLogger'
 import { OTP_TYPE } from '../constants/otpType'
@@ -1376,10 +1376,16 @@ export const pairActiveVault = async (inviteCode) => {
       try {
         await restartActiveVault()
       } catch {
-        throw new Error(`Pairing failed: ${error.message}`)
+        // report the pairing error, not the restart's
       }
     }
-    throw new Error(`Pairing failed: ${error.message}`)
+    if (error instanceof VaultStoreNotEmptyError) throw error
+    // The pairer's own errors already carry the prefix.
+    throw new Error(
+      error.message.startsWith('Pairing failed: ')
+        ? error.message
+        : `Pairing failed: ${error.message}`
+    )
   }
 }
 
