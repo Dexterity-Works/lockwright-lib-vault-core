@@ -9,6 +9,16 @@ export const VAULT_EXT_KEY = 'vault-ext'
 export const SCHEMA_V2 = 2
 export const DEFAULT_URI_MATCH = 'baseDomain'
 
+// Record types with no record/ twin. Old builds list record/ only and never
+// see them; reconcile only merges ids that have a v1 row.
+const V2_ONLY_RECORD_TYPES = new Set(['envFile'])
+
+/**
+ * @param {object|null|undefined} record
+ * @returns {boolean}
+ */
+export const isV2OnlyRecord = (record) => V2_ONLY_RECORD_TYPES.has(record?.type)
+
 const V1_RECORD_RE = /^record\/([^/]+)$/
 const V2_RECORD_RE = /^record-v2\/([^/]+)$/
 const V1_FILE_RE = /^record\/([^/]+)\/file\/([^/]+)$/
@@ -617,6 +627,8 @@ export const writeRecordV2AndProjectV1 = async (
   if (!existingV2 || !deepEqualJson(existingV2, asV2)) {
     await vault.addJson(recordKeyV2(recordId), asV2)
   }
+
+  if (isV2OnlyRecord(asV2)) return
 
   const projected = projectV2ToV1(asV2)
   const existingV1 = await vault.getJson(recordKeyV1(recordId))

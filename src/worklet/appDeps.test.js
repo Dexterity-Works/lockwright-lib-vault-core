@@ -427,6 +427,29 @@ describe('appDeps module functions (excluding encryption)', () => {
       )
     })
 
+    test('activeVaultAdd writes no record/ twin for an envFile', async () => {
+      await appDeps.initActiveVaultInstance({
+        id: 'vault1',
+        encryptionKey: 'key'
+      })
+
+      const mockInstance = appDeps.getActiveVaultInstance()
+      mockInstance.add = jest.fn().mockResolvedValue()
+      mockInstance.get = jest.fn().mockResolvedValue(null)
+
+      await appDeps.activeVaultAdd('record-v2/env1', {
+        id: 'env1',
+        schema: 2,
+        type: 'envFile',
+        updatedAt: 1,
+        data: { title: 't', variables: [{ key: 'A', value: '1' }] }
+      })
+
+      expect(mockInstance.add.mock.calls.map(([key]) => key)).toEqual([
+        'record-v2/env1'
+      ])
+    })
+
     test('vaultsGet calls get on vaultsInstance and returns result', async () => {
       const result = await appDeps.vaultsGet('key4')
       expect(result.id).toEqual('vault-id')
