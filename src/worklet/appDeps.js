@@ -17,6 +17,10 @@ import {
 } from './otp/index'
 import { PearPassPairer } from './pearpassPairer'
 import { RateLimiter } from './rateLimiter'
+import {
+  InvalidInviteVaultIdError,
+  isValidVaultId
+} from './utils/inviteVaultId'
 import { workletLogger } from './utils/workletLogger'
 import { OTP_TYPE } from '../constants/otpType'
 import { getConfig } from './utils/swarm'
@@ -1358,6 +1362,10 @@ export const deleteInvite = async () => {
  * @returns {Promise<{ vaultId: string, encryptionKey: string }>}
  */
 export const pairActiveVault = async (inviteCode) => {
+  if (!isValidVaultId(String(inviteCode).split('/')[0])) {
+    throw new InvalidInviteVaultIdError()
+  }
+
   const wasActive = isActiveVaultInitialized
 
   try {
