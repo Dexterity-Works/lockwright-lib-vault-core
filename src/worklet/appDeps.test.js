@@ -257,7 +257,9 @@ global.Bare = {
   platform: 'posix' // Unix-like for tests
 }
 
+import Autopass from 'autopass'
 import bareFs from 'bare-fs'
+import Corestore from 'corestore'
 
 import * as appDeps from './appDeps'
 
@@ -1000,4 +1002,164 @@ describe('appDeps module functions (excluding encryption)', () => {
       expect(enriched.otpPublic).not.toHaveProperty('timeRemaining')
     })
   })
+})
+
+// #79 (Finding S1): scheduleIncrementalReconcile starts a reconcile on every
+// debounce tick without waiting for the one before it, and the last run to
+// finish replaces previousV1RecordIds. Order forced here, on one peer:
+//   1. vaultRemove('record-v2/r1') removes v2; its v1 removal is held.
+//   2. Run W lists record/r1 alone and writes v2 again from it (held).
+//   3. The v1 removal goes through. Run C lists neither row.
+//   4. W's write lands; W sets previousV1RecordIds = {r1}.
+//   5. C finishes last and sets previousV1RecordIds = {}.
+//   6. Run D lists the rebuilt v2 alone and leaves it: r1 is back.
+// Each hold gives up after HOLD_MS, so a reconcile that runs one run at a
+// time does not deadlock here and deletes the rebuilt row.
+describe('incremental reconciles that overlap a delete (#79)', () => {
+  const HOLD_MS = 400
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+  const hold = (promise) => Promise.race([promise, sleep(HOLD_MS)])
+  const deferred = () => {
+    let resolve
+    const promise = new Promise((r) => {
+      resolve = r
+    })
+    return { promise, resolve }
+  }
+
+  let autopassImpl
+  let corestoreImpl
+  let rows
+  let hooks
+  let emitUpdate
+  let updates
+
+  beforeEach(async () => {
+    rows = new Map()
+    hooks = { list: null, add: null, remove: null }
+    updates = 0
+    autopassImpl = Autopass.getMockImplementation()
+    corestoreImpl = Corestore.getMockImplementation()
+    Corestore.mockImplementation((path, opts) => ({
+      ...corestoreImpl(path, opts),
+      __path: path
+    }))
+    Autopass.mockImplementation((store, opts) => {
+      const instance = autopassImpl(store, opts)
+      if (!store.__path.includes('/vault/')) return instance
+      instance.get = jest.fn(async (key) =>
+        rows.has(key) ? { value: rows.get(key) } : null
+      )
+      instance.add = jest.fn(async (key, value) => {
+        await hooks.add?.(key)
+        rows.set(key, value)
+      })
+      instance.remove = jest.fn(async (key) => {
+        await hooks.remove?.(key)
+        rows.delete(key)
+      })
+      instance.list = jest.fn(async () => {
+        const snapshot = [...rows].map(([key, value]) => ({ key, value }))
+        const deliver = (await hooks.list?.()) ?? Promise.resolve()
+        const handlers = {}
+        // collectEntriesByFilter attaches its handlers after list() resolves
+        deliver.then(() =>
+          setTimeout(() => {
+            for (const entry of snapshot) handlers.data(entry)
+            handlers.end()
+          }, 0)
+        )
+        return {
+          on: (event, fn) => {
+            handlers[event] = fn
+          }
+        }
+      })
+      instance.on = jest.fn((event, fn) => {
+        if (event === 'update') emitUpdate = fn
+      })
+      return instance
+    })
+
+    await appDeps.setStoragePath('/home/testuser/vaultdata')
+    await appDeps.masterVaultInit({ encryptionKey: 'key', hashedPassword: 'pw' })
+  })
+
+  afterEach(async () => {
+    await appDeps.closeAllInstances().catch(() => {})
+    Autopass.mockImplementation(autopassImpl)
+    Corestore.mockImplementation(corestoreImpl)
+  })
+
+  test('a deleted record stays deleted', async () => {
+    const record = {
+      id: 'r1',
+      type: 'note',
+      vaultId: 'shared',
+      folder: null,
+      isFavorite: false,
+      createdAt: 1,
+      updatedAt: 1,
+      version: 1,
+      data: { title: 'r1' }
+    }
+    rows.set('record/r1', JSON.stringify(record))
+
+    await appDeps.initActiveVaultInstance({ id: 'shared', encryptionKey: 'key' })
+    await appDeps.initListener({
+      vaultId: 'shared',
+      onUpdate: () => {
+        updates++
+      }
+    })
+    expect(rows.has('record-v2/r1')).toBe(true)
+
+    const wListed = deferred()
+    const cListed = deferred()
+    const wDone = deferred()
+    let lists = 0
+    let wWrite = false
+
+    // 1. Hold the mirrored v1 removal until run W has listed.
+    hooks.remove = async (key) => {
+      if (key !== 'record/r1') return
+      hooks.remove = null
+      emitUpdate()
+      await hold(wListed.promise)
+    }
+    // 2/3. W's listing goes through; C's is taken now, handed over after W.
+    hooks.list = async () => {
+      lists++
+      if (lists === 1) {
+        wListed.resolve()
+        return
+      }
+      hooks.list = null
+      cListed.resolve()
+      return hold(wDone.promise)
+    }
+    // 4. W rewrites v2 from v1, held until C has listed.
+    hooks.add = async (key) => {
+      if (key !== 'record-v2/r1' || wWrite) return
+      wWrite = true
+      await hold(cListed.promise)
+      const before = updates
+      void (async () => {
+        while (updates === before) await sleep(5)
+        wDone.resolve()
+      })()
+    }
+
+    await appDeps.vaultRemove('record-v2/r1')
+    emitUpdate()
+    await sleep(3 * HOLD_MS)
+    hooks.list = hooks.add = hooks.remove = null
+
+    // 6. Any later reconcile.
+    emitUpdate()
+    await sleep(300)
+
+    expect(rows.has('record/r1')).toBe(false)
+    expect(rows.has('record-v2/r1')).toBe(false)
+  }, 15000)
 })
