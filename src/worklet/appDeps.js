@@ -93,6 +93,10 @@ let previousV1RecordIds = new Set()
 let reconcileDebounceTimer = null
 const RECONCILE_DEBOUNCE_MS = 100
 
+/** @type {Map<Autopass, ReturnType<typeof setTimeout>>} */
+const resumeRefreshTimers = new Map()
+export const RESUME_REFRESH_MS = 3000
+
 const pearpassPairer = new PearPassPairer()
 const rateLimiter = new RateLimiter()
 
@@ -174,6 +178,9 @@ export const getEncryptionInstance = () => encryptionInstance
  * @returns {Promise<void>}
  */
 export const suspendAllInstances = async () => {
+  for (const instance of resumeRefreshTimers.keys()) {
+    cancelRefreshDiscovery(instance)
+  }
   if (activeVaultInstance) {
     workletLogger.log('Suspending active vault instance')
     await activeVaultInstance.suspend?.()
@@ -189,17 +196,51 @@ export const suspendAllInstances = async () => {
 }
 
 /**
+ * Look up each of the instance's swarm topics once more after `delayMs`.
+ * Hyperswarm looks up each topic once on resume and then only on its
+ * 10-minute timer, so devices that resume within one lookup of each other
+ * can miss each other until then.
+ * @param {Autopass} instance
+ * @param {number} [delayMs]
+ * @returns {void}
+ */
+export const refreshDiscoveryLater = (
+  instance,
+  delayMs = RESUME_REFRESH_MS
+) => {
+  const swarm = instance?.swarm
+  if (!swarm) return
+  cancelRefreshDiscovery(instance)
+  const timer = setTimeout(() => {
+    resumeRefreshTimers.delete(instance)
+    if (swarm.destroyed || swarm.suspended) return
+    for (const discovery of swarm.topics()) {
+      discovery.refresh().catch(() => {})
+    }
+  }, delayMs)
+  timer.unref?.()
+  resumeRefreshTimers.set(instance, timer)
+}
+
+/**
+ * @param {Autopass} instance
+ * @returns {void}
+ */
+const cancelRefreshDiscovery = (instance) => {
+  clearTimeout(resumeRefreshTimers.get(instance))
+  resumeRefreshTimers.delete(instance)
+}
+
+/**
  * Resume all Autopass instances after background.
  * @returns {Promise<void>}
  */
 export const resumeAllInstances = async () => {
-  const tasks = []
+  const instances = [activeVaultInstance, vaultsInstance, encryptionInstance]
 
-  tasks.push(activeVaultInstance?.resume?.())
-  tasks.push(vaultsInstance?.resume?.())
-  tasks.push(encryptionInstance?.resume?.())
+  await Promise.allSettled(instances.map((instance) => instance?.resume?.()))
 
-  await Promise.allSettled(tasks)
+  for (const instance of instances) refreshDiscoveryLater(instance)
 }
 
 /**
@@ -222,6 +263,7 @@ export const closeActiveVaultInstance = async (options) => {
   }
 
   activeVaultInstance.removeAllListeners()
+  cancelRefreshDiscovery(activeVaultInstance)
 
   await activeVaultInstance.close()
 
@@ -793,6 +835,7 @@ export const encryptionAdd = async (key, data) => {
  * @returns {Promise<void>}
  */
 export const encryptionClose = async () => {
+  cancelRefreshDiscovery(encryptionInstance)
   await encryptionInstance.close()
 
   encryptionInstance = null
@@ -803,6 +846,7 @@ export const encryptionClose = async () => {
  * @returns {Promise<void>}
  */
 export const closeVaultsInstance = async () => {
+  cancelRefreshDiscovery(vaultsInstance)
   await vaultsInstance.close()
 
   vaultsInstance = null
