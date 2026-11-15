@@ -33,7 +33,6 @@ describe('PearPassPairer', () => {
   let mockStore
   let mockInstance
   let mockPair
-  let mockSwarmconf
   let mockLocalCore
 
   beforeEach(() => {
