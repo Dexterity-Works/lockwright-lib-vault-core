@@ -88,6 +88,23 @@ export class PearpassVaultClient extends EventEmitter {
 
           break
 
+        case API.ON_STORAGE_ERROR:
+          try {
+            const raw = req.data
+            const text =
+              typeof raw === 'string'
+                ? raw
+                : raw
+                  ? b4a.toString(raw, 'utf8')
+                  : '{}'
+            // { store: 'vaults' | 'encryption' | 'active', code, message }
+            this.emit('storage-error', JSON.parse(text))
+          } catch (err) {
+            this._logger.error('Failed to parse storage-error payload', err)
+          }
+
+          break
+
         default:
           this._logger.error('Unknown command:', req.command)
       }

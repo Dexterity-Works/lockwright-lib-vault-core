@@ -81,7 +81,9 @@ export const API = {
   ENCRYPTION_KEEPASS_ARGON2: 79,
   ENCRYPTION_DECRYPT_AEGIS_EXPORT: 80,
   ACTIVE_VAULT_REMOVE_WRITER: 81,
-  GET_VAULT_MIGRATION_STATUS: 82
+  GET_VAULT_MIGRATION_STATUS: 82,
+  // 83 and 84 are taken on feat/vault-epoch-rekey.
+  ON_STORAGE_ERROR: 85
 }
 
 export const API_BY_VALUE = Object.entries(API).reduce((acc, [key, value]) => {

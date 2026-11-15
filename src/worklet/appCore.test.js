@@ -2,6 +2,8 @@
 
 const mockVaultsInit = jest.fn()
 const mockGetIsVaultsInitialized = jest.fn()
+const mockGetStorageError = jest.fn()
+const mockSetStorageErrorListener = jest.fn()
 const mockDestroySharedDHT = jest.fn()
 const mockVaultsGet = jest.fn()
 const mockCloseVaultsInstance = jest.fn()
@@ -51,6 +53,8 @@ const mockDecryptBitwardenExport = jest.fn()
 jest.mock('./appDeps', () => ({
   masterVaultInit: (...args) => mockVaultsInit(...args),
   getIsVaultsInitialized: () => mockGetIsVaultsInitialized(),
+  getStorageError: (...args) => mockGetStorageError(...args),
+  setStorageErrorListener: (...args) => mockSetStorageErrorListener(...args),
   vaultsGet: (...args) => mockVaultsGet(...args),
   closeVaultsInstance: (...args) => mockCloseVaultsInstance(...args),
   vaultsAdd: (...args) => mockVaultsAdd(...args),
@@ -223,6 +227,7 @@ jest.mock('./api', () => {
     ACTIVE_VAULT_INIT: 11,
     ACTIVE_VAULT_GET_STATUS: 12,
     GET_VAULT_MIGRATION_STATUS: 82,
+    ON_STORAGE_ERROR: 85,
     ACTIVE_VAULT_CLOSE: 13,
     ACTIVE_VAULT_ADD: 14,
     ACTIVE_VAULT_REMOVE: 15,
@@ -1106,6 +1111,32 @@ describe('handleRpcCommand', () => {
     expect(payload).toEqual({ data: { status: true } })
   })
 
+  test("MASTER_VAULT_GET_STATUS: carries the store's storage error", async () => {
+    mockGetIsVaultsInitialized.mockReturnValue(false)
+    mockGetStorageError.mockReturnValueOnce({
+      code: 'STORAGE_CORRUPT',
+      message: 'block checksum mismatch'
+    })
+    const reply = jest.fn()
+
+    await handleRpcCommand({
+      command: API.MASTER_VAULT_GET_STATUS,
+      data: null,
+      reply
+    })
+
+    expect(mockGetStorageError).toHaveBeenCalledWith('vaults')
+    expect(JSON.parse(reply.mock.calls[0][0])).toEqual({
+      data: {
+        status: false,
+        storageError: {
+          code: 'STORAGE_CORRUPT',
+          message: 'block checksum mismatch'
+        }
+      }
+    })
+  })
+
   test('ENCRYPTION_GET: success path', async () => {
     parseRequestData.mockReturnValue({ key: 'encryption-key' })
     mockEncryptionGet.mockResolvedValue({ data: 'encrypted-data' })
@@ -1527,6 +1558,23 @@ describe('setupIPC', () => {
 describe('createRPC', () => {
   beforeEach(() => {
     jest.clearAllMocks()
+  })
+
+  test('sends ON_STORAGE_ERROR when a store fails', () => {
+    const send = jest.fn()
+    mockRPCInstance.request = jest.fn(() => ({ send }))
+
+    createRPC({})
+    const [listener] = mockSetStorageErrorListener.mock.calls[0]
+    listener({ store: 'active', code: 'STORAGE_CORRUPT', message: 'x' })
+
+    expect(mockRPCInstance.request).toHaveBeenCalledWith(API.ON_STORAGE_ERROR)
+    expect(JSON.parse(send.mock.calls[0][0])).toEqual({
+      store: 'active',
+      code: 'STORAGE_CORRUPT',
+      message: 'x'
+    })
+    delete mockRPCInstance.request
   })
 
   test('constructs RPC with FramedStream and handler that calls handleRpcCommand', async () => {
