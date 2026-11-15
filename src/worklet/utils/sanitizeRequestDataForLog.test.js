@@ -113,7 +113,6 @@ describe('sanitizeRequestDataForLog', () => {
     ADD_OTP_TO_RECORD: { recordId: '1', otpInput: SECRET },
     REMOVE_OTP_FROM_RECORD: { recordId: '1' },
     SET_LOG_OPTIONS: { logFile: '/log', logLevel: 'info', sentryDsn: SECRET },
-    ACTIVE_VAULT_FIND: { gte: 'record/', limit: 10 },
     ACTIVE_VAULT_GET_WRITER_KEY: undefined,
     ENCRYPTION_DECRYPT_BITWARDEN_EXPORT: {
       password: SECRET,
@@ -125,7 +124,6 @@ describe('sanitizeRequestDataForLog', () => {
     REMOVE_VAULT: { vaultId: '1' },
     ON_MASTER_UPDATE: undefined,
     PERSONAL_SWARM_INIT: undefined,
-    PERSONAL_SWARM_CLOSE: undefined,
     PERSONAL_SWARM_GET_TOPIC: undefined,
     PERSONAL_SWARM_SEND: { targetTopic: 'ab', envelope: 'cd' },
     ON_PERSONAL_SWARM_ENVELOPE: undefined,
@@ -135,22 +133,11 @@ describe('sanitizeRequestDataForLog', () => {
     VERIFY_SIGNATURE: { message: 'ab', signature: 'cd', publicKey: 'ef' },
     ON_PERSONAL_SWARM_ERROR: undefined,
     FIND_OTP_DUPLICATES: { secret: SECRET, excludeRecordId: '1' },
-    EXPORT_OTP_RECORDS: undefined,
-    ENCRYPTION_DECRYPT_PROTON_EXPORT: {
-      version: 1,
-      salt: 'salt',
-      content: SECRET,
-      password: SECRET
-    },
     ENCRYPTION_KEEPASS_ARGON2: { password: SECRET, salt: SECRET },
-    ENCRYPTION_DECRYPT_AEGIS_EXPORT: {
-      slots: [{ type: 1, key: SECRET }],
-      params: { nonce: SECRET },
-      db: SECRET,
-      password: SECRET
-    },
     ACTIVE_VAULT_REMOVE_WRITER: { writerKey: 'ab' },
-    GET_VAULT_MIGRATION_STATUS: undefined
+    GET_VAULT_MIGRATION_STATUS: undefined,
+    ACTIVE_VAULT_WRAP_KEY: { hashedPassword: SECRET },
+    ON_STORAGE_ERROR: undefined
   }
 
   test('every command has a row in the secrets table', () => {
