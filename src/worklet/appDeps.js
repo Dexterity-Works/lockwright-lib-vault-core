@@ -12,8 +12,7 @@ import {
   generateTOTP,
   generateHOTP,
   parseOtpInput,
-  filterDuplicateRecords,
-  toExportableOtpRecords
+  filterDuplicateRecords
 } from './otp/index'
 import { PearPassPairer } from './pearpassPairer'
 import { RateLimiter } from './rateLimiter'
@@ -1223,63 +1222,6 @@ export const activeVaultGetWriterKey = () => {
 }
 
 /**
- * @param {{
- *   gte?: { key: string },
- *   lte?: { key: string },
- *   gt?:  { key: string },
- *   lt?:  { key: string },
- *   limit?: number,
- *   reverse?: boolean
- * }} options
- * @returns {Promise<Array<{ key: string, value: any }>>}
- */
-export const activeVaultFind = async ({
-  gte,
-  lte,
-  gt,
-  lt,
-  limit = 1000,
-  reverse
-} = {}) => {
-  if (!isActiveVaultInitialized) {
-    throw new Error('Vault not initialised')
-  }
-
-  const stream = activeVaultInstance.base.view.find('@autopass/records', {
-    gte,
-    lte,
-    gt,
-    lt,
-    limit,
-    reverse
-  })
-
-  const results = []
-  for await (const record of stream) {
-    if (!record?.value) continue
-    let value
-    try {
-      value = JSON.parse(record.value)
-    } catch (err) {
-      workletLogger.error('activeVaultFind: failed to parse record', {
-        key: record.key,
-        err
-      })
-      continue
-    }
-    if (
-      record.key?.startsWith('record/') ||
-      record.key?.startsWith('record-v2/')
-    ) {
-      results.push({ key: record.key, value: enrichRecordForClient(value) })
-    } else {
-      results.push({ key: record.key, value })
-    }
-  }
-  return results
-}
-
-/**
  * @param {string} key
  * @returns {Promise<void>}
  */
@@ -1949,32 +1891,4 @@ export const findOtpDuplicates = async ({ secret, excludeRecordId } = {}) => {
   return filterDuplicateRecords(secret, [...byId.values()], {
     excludeRecordId
   })
-}
-
-/**
- * @returns {Promise<Array<{
- *   id: string,
- *   type: string,
- *   data: { title?: string, username?: string, otp: object }
- * }>>}
- */
-export const exportOtpRecords = async () => {
-  if (!isActiveVaultInitialized) {
-    throw new Error('Vault not initialised')
-  }
-
-  const entries = await collectEntriesByFilter(
-    activeVaultInstance,
-    (key) => isV1RecordKey(key) || isV2RecordKey(key)
-  )
-  const byId = new Map()
-  for (const { key, value } of entries) {
-    const id = parseRecordIdFromKey(key)
-    if (!id) continue
-    if (isV2RecordKey(key) || !byId.has(id)) {
-      byId.set(id, value)
-    }
-  }
-
-  return toExportableOtpRecords([...byId.values()])
 }
