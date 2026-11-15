@@ -343,7 +343,8 @@ export class PearpassVaultClient extends EventEmitter {
    * @param {Object} params - The parameters for initializing the vault.
    * @param {string} params.id - The ID of the vault.
    * @param {string} params.encryptionKey - The encryption key for the vault.
-   * @returns {Promise<Object>}
+   * @returns {Promise<{ keyMismatch: boolean }>} keyMismatch: the vault uses
+   *   its stored key, not `encryptionKey`, so the wrap it came from is stale.
    */
   async activeVaultInit({ id, encryptionKey }) {
     return this._handleRequest({
@@ -543,6 +544,18 @@ export class PearpassVaultClient extends EventEmitter {
     return this._handleRequest({
       command: API.ACTIVE_VAULT_FIND,
       data: options
+    })
+  }
+
+  /**
+   * Wraps the active vault's own encryption key under a password hash.
+   * @param {{ hashedPassword: string }} params
+   * @returns {Promise<{ ciphertext: string, nonce: string }>}
+   */
+  async activeVaultWrapKey({ hashedPassword }) {
+    return this._handleRequest({
+      command: API.ACTIVE_VAULT_WRAP_KEY,
+      data: { hashedPassword }
     })
   }
 
