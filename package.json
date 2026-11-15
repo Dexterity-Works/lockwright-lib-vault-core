@@ -57,9 +57,6 @@
     "lockwright-lib-utils": "git+https://github.com/Dexterity-Works/lockwright-lib-utils.git#93ccdd5601caede2049f484f79acd0f88d9f4a89",
     "prettier": "3.4.2"
   },
-  "optionalDependencies": {
-    "@tetherto/swarmconf": "^1.0.0"
-  },
   "peerDependencies": {
     "lockwright-lib-utils": "*",
     "sentry-bare": "^0.2.0"

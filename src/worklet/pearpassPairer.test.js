@@ -1,7 +1,6 @@
 import { randomBytes } from 'crypto'
 
 import { jest } from '@jest/globals'
-import Swarmconf from '@tetherto/swarmconf'
 import Autopass from 'autopass'
 import Corestore from 'corestore'
 
@@ -16,15 +15,6 @@ jest.mock('autopass', () => ({
 }))
 
 jest.mock('corestore', () => jest.fn())
-
-jest.mock('@tetherto/swarmconf', () =>
-  jest.fn().mockImplementation(() => ({
-    ready: jest.fn().mockResolvedValue(undefined),
-    current: {
-      blindRelays: []
-    }
-  }))
-)
 
 // appDeps transitively imports bare-fs (uses `using` syntax Jest can't parse),
 // so we mock the only export pearpassPairer needs from it.
@@ -43,7 +33,6 @@ describe('PearPassPairer', () => {
   let mockStore
   let mockInstance
   let mockPair
-  let mockSwarmconf
 
   beforeEach(() => {
     jest.clearAllMocks()
@@ -65,14 +54,6 @@ describe('PearPassPairer', () => {
       close: jest.fn().mockResolvedValue(undefined)
     }
     Corestore.mockImplementation(() => mockStore)
-
-    mockSwarmconf = {
-      ready: jest.fn().mockResolvedValue(undefined),
-      current: {
-        blindRelays: []
-      }
-    }
-    Swarmconf.mockImplementation(() => mockSwarmconf)
 
     pairer = new PearPassPairer()
   })
