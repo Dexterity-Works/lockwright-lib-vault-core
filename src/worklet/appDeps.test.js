@@ -1082,13 +1082,64 @@ describe('incremental reconciles that overlap a delete (#79)', () => {
     })
 
     await appDeps.setStoragePath('/home/testuser/vaultdata')
-    await appDeps.masterVaultInit({ encryptionKey: 'key', hashedPassword: 'pw' })
+    await appDeps.masterVaultInit({
+      encryptionKey: 'key',
+      hashedPassword: 'pw'
+    })
   })
 
   afterEach(async () => {
     await appDeps.closeAllInstances().catch(() => {})
     Autopass.mockImplementation(autopassImpl)
     Corestore.mockImplementation(corestoreImpl)
+  })
+
+  const openVault = async () => {
+    await appDeps.initActiveVaultInstance({
+      id: 'shared',
+      encryptionKey: 'key'
+    })
+    await appDeps.initListener({
+      vaultId: 'shared',
+      onUpdate: () => {
+        updates++
+      }
+    })
+  }
+
+  test('two ticks during a held run make exactly one more run', async () => {
+    await openVault()
+    const release = deferred()
+    let runs = 0
+    hooks.list = async () => {
+      runs++
+      if (runs === 1) return release.promise
+    }
+
+    emitUpdate()
+    await sleep(150) // run 1 starts and its listing is held
+    emitUpdate()
+    await sleep(150) // tick 2 queues run 2
+    emitUpdate()
+    await sleep(150) // tick 3 folds into run 2
+    expect(runs).toBe(1)
+    release.resolve()
+    await sleep(300)
+
+    expect(runs).toBe(2)
+    expect(updates).toBe(3)
+  })
+
+  test("vaultRemove('record-v2/x') removes record/x before record-v2/x", async () => {
+    await openVault()
+    const removed = []
+    hooks.remove = async (key) => {
+      removed.push(key)
+    }
+
+    await appDeps.vaultRemove('record-v2/x')
+
+    expect(removed.slice(0, 2)).toEqual(['record/x', 'record-v2/x'])
   })
 
   test('a deleted record stays deleted', async () => {
@@ -1105,7 +1156,10 @@ describe('incremental reconciles that overlap a delete (#79)', () => {
     }
     rows.set('record/r1', JSON.stringify(record))
 
-    await appDeps.initActiveVaultInstance({ id: 'shared', encryptionKey: 'key' })
+    await appDeps.initActiveVaultInstance({
+      id: 'shared',
+      encryptionKey: 'key'
+    })
     await appDeps.initListener({
       vaultId: 'shared',
       onUpdate: () => {

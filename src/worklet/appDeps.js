@@ -350,6 +350,20 @@ const createActiveVaultAdapter = () => ({
   listEntries: async () => collectEntriesByFilter(activeVaultInstance)
 })
 
+// Incremental reconciles and the refresh of previousV1RecordIds run one at
+// a time, in order. Overlapping runs each replaced previousV1RecordIds, and a
+// stale one could keep a deleted record as a lone record-v2 row (#79).
+let reconcileChain = Promise.resolve()
+// The afters of the run that is queued but not started yet. Ticks that
+// arrive while it waits fold into it.
+let queuedReconcileAfters = null
+
+const inReconcileChain = (task) => {
+  const run = reconcileChain.then(task)
+  reconcileChain = run.catch(() => {})
+  return run
+}
+
 const refreshPreviousV1RecordIds = async () => {
   const entries = await collectEntriesByFilter(
     activeVaultInstance,
@@ -378,7 +392,7 @@ const runVaultMigration = async () => {
         }
       }
     })
-    await refreshPreviousV1RecordIds()
+    await inReconcileChain(refreshPreviousV1RecordIds)
 
     const vaultExt = (await activeVaultGetRaw(VAULT_EXT_KEY)) || {}
     vaultMigrationStatus = {
@@ -427,12 +441,22 @@ const scheduleIncrementalReconcile = (after) => {
 
   reconcileDebounceTimer = setTimeout(() => {
     reconcileDebounceTimer = null
-    runIncrementalReconcile()
+    if (queuedReconcileAfters) {
+      queuedReconcileAfters.push(after)
+      return
+    }
+
+    const afters = [after]
+    queuedReconcileAfters = afters
+    inReconcileChain(() => {
+      queuedReconcileAfters = null
+      return runIncrementalReconcile()
+    })
       .catch((error) => {
         workletLogger.error('incremental reconcile failed', error)
       })
       .finally(() => {
-        after?.()
+        for (const fn of afters) fn?.()
       })
   }, RECONCILE_DEBOUNCE_MS)
 }
@@ -1098,6 +1122,16 @@ export const vaultRemove = async (key) => {
     throw new Error('Vault not initialised')
   }
 
+  // A v2 delete removes v1 first. A reconcile in between then sees v2
+  // without v1, which it mirrors as a delete; v1 without v2 it would
+  // rebuild as a missing twin.
+  if (isV2RecordKey(key)) {
+    const id = parseRecordIdFromKey(key)
+    if (id) {
+      await activeVaultInstance.remove(recordKeyV1(id))
+    }
+  }
+
   await activeVaultInstance.remove(key)
 
   const vaultExt = (await activeVaultGetRaw(VAULT_EXT_KEY)) || {}
@@ -1110,11 +1144,6 @@ export const vaultRemove = async (key) => {
         await activeVaultInstance.remove(recordKeyV2(id))
         await removeV2FilesForRecord(id)
       }
-    }
-  } else if (isV2RecordKey(key)) {
-    const id = parseRecordIdFromKey(key)
-    if (id) {
-      await activeVaultInstance.remove(recordKeyV1(id))
     }
   } else if (isV1FileKey(key)) {
     if (!blockV1DeleteMirror) {
