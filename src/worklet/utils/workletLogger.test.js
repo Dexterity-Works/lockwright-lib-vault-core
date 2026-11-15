@@ -105,4 +105,14 @@ describe('WorkletLogger', () => {
     log.log('alias')
     expect(mockSystemSink.info).toHaveBeenCalledWith('alias')
   })
+
+  test('logLevel="off" opens no system sink and writes nothing', () => {
+    const SystemLog = require('bare-system-logger').default
+    SystemLog.mockClear()
+    const log = new WorkletLogger()
+    log.configure({ logLevel: 'off' })
+    log.error('nothing')
+    expect(SystemLog).not.toHaveBeenCalled()
+    expect(mockSystemSink.error).not.toHaveBeenCalled()
+  })
 })

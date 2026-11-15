@@ -3,7 +3,8 @@ import SystemLog from 'bare-system-logger'
 
 import { redactArgs } from './redact.js'
 
-const LEVELS = { debug: 0, info: 1, warn: 2, error: 3 }
+// 'off' is above every level, so nothing is written.
+const LEVELS = { debug: 0, info: 1, warn: 2, error: 3, off: 4 }
 const DEFAULT_FILE_MAX_SIZE = 100_000_000
 
 export class WorkletLogger {
@@ -21,7 +22,8 @@ export class WorkletLogger {
     this._dev = dev
     this._level = LEVELS[logLevel] ?? LEVELS.info
     const optedIn = 'logLevel' in opts || 'logFile' in opts || 'dev' in opts
-    this._system = optedIn ? new SystemLog() : null
+    this._system =
+      optedIn && this._level !== LEVELS.off ? new SystemLog() : null
     this._file =
       typeof logFile === 'string' && logFile.length > 0
         ? new FileLog(logFile, { maxSize: logFileMaxSize })
@@ -34,7 +36,9 @@ export class WorkletLogger {
       this._level = LEVELS[logLevel]
     }
     // Calling configure is the host's opt-in to the system sink.
-    if (!this._system) this._system = new SystemLog()
+    if (!this._system && this._level !== LEVELS.off) {
+      this._system = new SystemLog()
+    }
     // Explicit null disables file logging mid-session.
     // String swaps to a new file; undefined leaves the sink alone.
     if (logFile === null) {
