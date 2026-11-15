@@ -11,7 +11,27 @@ const COMMAND_SENSITIVE_FIELDS = {
   ADD_OTP_TO_RECORD: ['otpInput']
 }
 
+// Payloads that are whole vaults, imports or queued writes. Only their size
+// is logged.
+const SIZE_ONLY_COMMANDS = new Set([
+  'ENCRYPTION_ENCRYPT_EXPORT_DATA',
+  'ENCRYPTION_DECRYPT_EXPORT_DATA',
+  'ENCRYPTION_DECRYPT_BITWARDEN_EXPORT',
+  'ENCRYPTION_DECRYPT_PROTON_EXPORT',
+  'ENCRYPTION_DECRYPT_AEGIS_EXPORT',
+  'ENCRYPTION_KEEPASS_ARGON2',
+  'WRITE_JOB_QUEUE'
+])
+
 const REDACTED = '[REDACTED]'
+
+const payloadSize = (requestData) => {
+  try {
+    return JSON.stringify(requestData).length
+  } catch {
+    return undefined
+  }
+}
 
 const redactKeyedPayload = (requestData) => {
   if (typeof requestData.key !== 'string') return requestData
@@ -84,6 +104,10 @@ const redactSensitiveFields = (requestData, fields) => {
 // Strips PII from a command payload before it hits the shared diagnostic log.
 export const sanitizeRequestDataForLog = (commandName, requestData) => {
   if (!requestData || typeof requestData !== 'object') return requestData
+
+  if (SIZE_ONLY_COMMANDS.has(commandName)) {
+    return { data: REDACTED, size: payloadSize(requestData) }
+  }
 
   if (KEYED_PAYLOAD_COMMANDS.has(commandName)) {
     return redactKeyedPayload(requestData)
