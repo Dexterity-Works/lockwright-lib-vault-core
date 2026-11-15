@@ -257,7 +257,9 @@ global.Bare = {
   platform: 'posix' // Unix-like for tests
 }
 
+import Autopass from 'autopass'
 import bareFs from 'bare-fs'
+import Corestore from 'corestore'
 
 import * as appDeps from './appDeps'
 
@@ -999,5 +1001,75 @@ describe('appDeps module functions (excluding encryption)', () => {
       expect(enriched.otpPublic).not.toHaveProperty('currentCode')
       expect(enriched.otpPublic).not.toHaveProperty('timeRemaining')
     })
+  })
+})
+
+// #67: Corestore holds an exclusive file lock on its directory. Model it:
+// a second open of a held path fails in ready(), as corestore 7.12 does.
+describe('encryptionInit while the encryption store is already open (#67)', () => {
+  const held = new Set()
+  let autopassImpl
+  let corestoreImpl
+
+  beforeEach(async () => {
+    autopassImpl = Autopass.getMockImplementation()
+    corestoreImpl = Corestore.getMockImplementation()
+    Corestore.mockImplementation((path, opts) => ({
+      ...corestoreImpl(path, opts),
+      __path: path
+    }))
+    Autopass.mockImplementation((store, opts) => {
+      const instance = autopassImpl(store, opts)
+      const path = store.__path
+      instance.ready = jest.fn(async () => {
+        await new Promise((resolve) => setImmediate(resolve))
+        if (held.has(path)) {
+          throw new Error('File descriptor could not be locked')
+        }
+        held.add(path)
+      })
+      instance.close = jest.fn(async () => {
+        held.delete(path)
+      })
+      return instance
+    })
+    await appDeps.setStoragePath('/home/testuser/vaultdata')
+  })
+
+  afterEach(async () => {
+    await appDeps.closeAllInstances().catch(() => {})
+    held.clear()
+    Autopass.mockImplementation(autopassImpl)
+    Corestore.mockImplementation(corestoreImpl)
+  })
+
+  const encryptionOpens = () =>
+    Corestore.mock.calls.filter(([path]) => path.endsWith('/encryption'))
+      .length
+
+  test('a second call keeps the open store usable', async () => {
+    await appDeps.encryptionInit()
+
+    await expect(appDeps.encryptionInit()).resolves.toBeUndefined()
+    expect(appDeps.getIsEncryptionInitialized()).toBe(true)
+    await expect(appDeps.encryptionGet('k')).resolves.toEqual({ id: 'vault-id' })
+  })
+
+  test('concurrent callers share one open', async () => {
+    const before = encryptionOpens()
+
+    await Promise.all([appDeps.encryptionInit(), appDeps.encryptionInit()])
+
+    expect(encryptionOpens() - before).toBe(1)
+    expect(appDeps.getIsEncryptionInitialized()).toBe(true)
+  })
+
+  test('closeAllInstances releases the lock after a second call', async () => {
+    await appDeps.encryptionInit()
+    await appDeps.encryptionInit().catch(() => {})
+
+    await appDeps.closeAllInstances()
+
+    expect([...held].filter((p) => p.endsWith('/encryption'))).toEqual([])
   })
 })
