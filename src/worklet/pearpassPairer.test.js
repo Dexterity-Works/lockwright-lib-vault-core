@@ -44,6 +44,7 @@ describe('PearPassPairer', () => {
   let mockInstance
   let mockPair
   let mockSwarmconf
+  let mockLocalCore
 
   beforeEach(() => {
     jest.clearAllMocks()
@@ -61,8 +62,17 @@ describe('PearPassPairer', () => {
 
     Autopass.pair.mockReturnValue(mockPair)
 
+    // A fresh store: the local writer core is empty and has no referrer.
+    mockLocalCore = {
+      ready: jest.fn().mockResolvedValue(undefined),
+      close: jest.fn().mockResolvedValue(undefined),
+      getUserData: jest.fn().mockResolvedValue(null),
+      length: 0
+    }
+
     mockStore = {
-      close: jest.fn().mockResolvedValue(undefined)
+      close: jest.fn().mockResolvedValue(undefined),
+      get: jest.fn(() => mockLocalCore)
     }
     Corestore.mockImplementation(() => mockStore)
 
@@ -146,6 +156,31 @@ describe('PearPassPairer', () => {
       )
       expect(mockPair.close).toHaveBeenCalled()
       expect(mockStore.close).toHaveBeenCalled()
+    })
+  })
+
+  describe('pairInstance on a store that already holds a vault (#82)', () => {
+    it('refuses a store whose local core has blocks, without pairing', async () => {
+      mockLocalCore.length = 3
+
+      await expect(
+        pairer.pairInstance('/fake/path', 'test-invite')
+      ).rejects.toMatchObject({ name: 'VaultStoreNotEmptyError' })
+      expect(Autopass.pair).not.toHaveBeenCalled()
+      expect(mockLocalCore.close).toHaveBeenCalled()
+      expect(mockStore.close).toHaveBeenCalled()
+      expect(pairer.store).toBeNull()
+    })
+
+    it('refuses a store that an Autobase has opened before', async () => {
+      mockLocalCore.getUserData.mockImplementation(async (key) =>
+        key === 'referrer' ? Buffer.alloc(32, 1) : null
+      )
+
+      await expect(
+        pairer.pairInstance('/fake/path', 'test-invite')
+      ).rejects.toMatchObject({ name: 'VaultStoreNotEmptyError' })
+      expect(Autopass.pair).not.toHaveBeenCalled()
     })
   })
 
