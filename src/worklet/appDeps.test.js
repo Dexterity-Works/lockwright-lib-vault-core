@@ -1044,15 +1044,16 @@ describe('encryptionInit while the encryption store is already open (#67)', () =
   })
 
   const encryptionOpens = () =>
-    Corestore.mock.calls.filter(([path]) => path.endsWith('/encryption'))
-      .length
+    Corestore.mock.calls.filter(([path]) => path.endsWith('/encryption')).length
 
   test('a second call keeps the open store usable', async () => {
     await appDeps.encryptionInit()
 
     await expect(appDeps.encryptionInit()).resolves.toBeUndefined()
     expect(appDeps.getIsEncryptionInitialized()).toBe(true)
-    await expect(appDeps.encryptionGet('k')).resolves.toEqual({ id: 'vault-id' })
+    await expect(appDeps.encryptionGet('k')).resolves.toEqual({
+      id: 'vault-id'
+    })
   })
 
   test('concurrent callers share one open', async () => {
@@ -1069,6 +1070,32 @@ describe('encryptionInit while the encryption store is already open (#67)', () =
     await appDeps.encryptionInit().catch(() => {})
 
     await appDeps.closeAllInstances()
+
+    expect([...held].filter((p) => p.endsWith('/encryption'))).toEqual([])
+  })
+
+  test('a failed update during open closes the new store and leaves the flag false', async () => {
+    const realImpl = Autopass.getMockImplementation()
+    let opened
+    Autopass.mockImplementationOnce((store, opts) => {
+      opened = realImpl(store, opts)
+      opened.base.update = jest.fn().mockRejectedValue(new Error('update'))
+      return opened
+    })
+
+    await expect(appDeps.encryptionInit()).rejects.toThrow('update')
+
+    expect(opened.close).toHaveBeenCalled()
+    expect(appDeps.getIsEncryptionInitialized()).toBe(false)
+    expect([...held].filter((p) => p.endsWith('/encryption'))).toEqual([])
+    await expect(appDeps.encryptionInit()).resolves.toBeUndefined()
+    expect(appDeps.getIsEncryptionInitialized()).toBe(true)
+  })
+
+  test('closeAllInstances during an open closes the store it opened', async () => {
+    const init = appDeps.encryptionInit()
+    await appDeps.closeAllInstances()
+    await init
 
     expect([...held].filter((p) => p.endsWith('/encryption'))).toEqual([])
   })

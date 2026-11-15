@@ -733,19 +733,39 @@ export const masterVaultInitWithNewBlindEncryption = async ({
   isVaultsInitialized = true
 }
 
+// Shared by concurrent encryptionInit calls, like activeVaultInitInFlight.
+// A second open of `encryption/` would fail on the Corestore lock.
+/** @type {Promise<void> | null} */
+let encryptionInitInFlight = null
+
 /**
  * @returns {Promise<void>}
  */
 export const encryptionInit = async () => {
-  isEncryptionInitialized = false
+  if (isEncryptionInitialized && encryptionInstance) return
+  if (encryptionInitInFlight) return encryptionInitInFlight
 
-  encryptionInstance = await initInstance({
-    path: 'encryption'
-  })
+  encryptionInitInFlight = (async () => {
+    const instance = await initInstance({
+      path: 'encryption'
+    })
 
-  await encryptionInstance.base.update()
+    try {
+      await instance.base.update()
+    } catch (error) {
+      await instance.close().catch(() => {})
+      throw error
+    }
 
-  isEncryptionInitialized = true
+    encryptionInstance = instance
+    isEncryptionInitialized = true
+  })()
+
+  try {
+    await encryptionInitInFlight
+  } finally {
+    encryptionInitInFlight = null
+  }
 }
 
 /**
@@ -793,6 +813,9 @@ export const encryptionAdd = async (key, data) => {
  * @returns {Promise<void>}
  */
 export const encryptionClose = async () => {
+  await encryptionInitInFlight?.catch(() => {})
+  if (!encryptionInstance) return
+
   await encryptionInstance.close()
 
   encryptionInstance = null
@@ -1448,7 +1471,7 @@ export const closeAllInstances = async () => {
     await closeVaultsInstance()
   }
 
-  if (isEncryptionInitialized) {
+  if (isEncryptionInitialized || encryptionInitInFlight) {
     await encryptionClose()
   }
 
