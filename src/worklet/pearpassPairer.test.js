@@ -150,6 +150,47 @@ describe('PearPassPairer', () => {
   })
 
   describe('cancelPairing', () => {
+    // #81: Autopass's pairer closes this.base, which it never sets, and onadd
+    // has already nulled its swarm and store. The Autopass that onadd built,
+    // and its swarm, stay open unless the cancel closes them.
+    it('closes the Autopass and swarm that onadd built, before the store', async () => {
+      const order = []
+      const swarm = {
+        destroy: jest.fn(async () => {
+          order.push('swarm')
+        })
+      }
+      mockPair.pass = {
+        swarm,
+        close: jest.fn(async () => {
+          order.push('pass')
+        })
+      }
+      mockStore.close.mockImplementation(async () => {
+        order.push('store')
+      })
+      pairer.store = mockStore
+      pairer.pair = mockPair
+
+      await pairer.cancelPairing()
+
+      expect(swarm.destroy).toHaveBeenCalled()
+      expect(mockPair.pass.close).toHaveBeenCalled()
+      expect(order).toEqual(['swarm', 'pass', 'store'])
+    })
+
+    it('still closes the store when closing the Autopass throws', async () => {
+      mockPair.pass = {
+        swarm: { destroy: jest.fn().mockRejectedValue(new Error('x')) },
+        close: jest.fn().mockRejectedValue(new Error('SESSION_CLOSED'))
+      }
+      pairer.store = mockStore
+      pairer.pair = mockPair
+
+      await expect(pairer.cancelPairing()).resolves.toBeUndefined()
+      expect(mockStore.close).toHaveBeenCalled()
+    })
+
     it('should still close the store even if pair.close throws', async () => {
       mockPair.close.mockRejectedValue(new Error('Pairing closed'))
 
