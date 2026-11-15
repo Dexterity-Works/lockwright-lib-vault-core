@@ -42,6 +42,7 @@ import {
   reconcileDualStore,
   writeRecordV2AndProjectV1,
   getRawRecordPreferV2,
+  isV2OnlyRecord,
   deepEqualJson
 } from './utils/recordNamespaces'
 
@@ -857,6 +858,7 @@ export const activeVaultAdd = async (key, data, file, fileName) => {
         if (asV2 !== data) {
           await activeVaultInstance.add(key, JSON.stringify(asV2), file)
         }
+        if (isV2OnlyRecord(asV2)) return
         const projected = projectV2ToV1(asV2)
         const existingV1 = await activeVaultGetRaw(recordKeyV1(id))
         if (!existingV1 || !deepEqualJson(existingV1, projected)) {

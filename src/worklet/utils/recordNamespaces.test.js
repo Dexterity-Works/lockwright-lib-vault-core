@@ -402,6 +402,45 @@ describe('writeRecordV2AndProjectV1', () => {
   })
 })
 
+describe('a v2-only envFile record', () => {
+  const envFile = {
+    id: 'env1',
+    version: 1,
+    schema: SCHEMA_V2,
+    type: 'envFile',
+    vaultId: 'vault1',
+    folder: null,
+    isFavorite: false,
+    createdAt: 1000,
+    updatedAt: 2000,
+    data: {
+      title: 'billing / staging',
+      project: 'billing-service',
+      environment: 'staging',
+      variables: [{ key: 'STRIPE_SECRET', value: 'sk_test' }],
+      attachments: []
+    }
+  }
+
+  test('gets no v1 twin and survives reconcile as an envFile', async () => {
+    const { store, adapter } = createMemoryVault({
+      [VAULT_EXT_KEY]: { migratedToSchema: 2 }
+    })
+
+    await writeRecordV2AndProjectV1(adapter, 'env1', envFile)
+    expect(store.has(recordKeyV1('env1'))).toBe(false)
+
+    const first = await reconcileDualStore(adapter)
+    const second = await reconcileDualStore(adapter, {
+      previousV1Ids: first.previousV1Ids
+    })
+
+    expect(second).toMatchObject({ recordsWritten: 0, recordsDeleted: 0 })
+    expect(store.has(recordKeyV1('env1'))).toBe(false)
+    expect(store.get(recordKeyV2('env1'))?.value).toEqual(envFile)
+  })
+})
+
 describe('getRawRecordPreferV2', () => {
   test('returns the v2 row when both namespaces have a record', async () => {
     const v2 = convertV1RecordToV2(makeLoginV1())
