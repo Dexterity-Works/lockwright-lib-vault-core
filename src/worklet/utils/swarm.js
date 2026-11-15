@@ -1,19 +1,11 @@
-export async function getConfig(store) {
-  try {
-    const Swarmconf = require('@tetherto/swarmconf')
-    const conf = new Swarmconf(store)
-    await conf.ready()
-    return conf
-  } catch {
-    // Package not installed, so we return a dummy config
-    // You can replace this with your own Hyperconf instance
-    // see https://github.com/holepunchto/hyperconf
-    return {
-      current: {
-        version: 0,
-        blindRelays: [],
-        blindPeers: []
-      }
+// No blind relays. relayThrough stays [] so Hyperswarm keeps its current
+// connect and retry behaviour. To add relays, run our own Hyperconf feed.
+export async function getConfig() {
+  return {
+    current: {
+      version: 0,
+      blindRelays: [],
+      blindPeers: []
     }
   }
 }
