@@ -632,6 +632,7 @@ const handleStorageError = (instance, error) => {
  * @returns {Promise<Autopass>}
  */
 export const initInstance = async ({ path, hashedPassword, encryptionKey }) => {
+  let store
   try {
     const fullPath = buildPath(path)
 
@@ -642,7 +643,7 @@ export const initInstance = async ({ path, hashedPassword, encryptionKey }) => {
     // "While mkdir if missing: <path>/db: No such file or directory".
     await fs.promises.mkdir(barePath.join(fullPath, 'db'), { recursive: true })
 
-    const store = new Corestore(fullPath, CORE_STORE_OPTIONS)
+    store = new Corestore(fullPath, CORE_STORE_OPTIONS)
 
     if (!store) {
       throw new Error('Error creating store')
@@ -665,7 +666,17 @@ export const initInstance = async ({ path, hashedPassword, encryptionKey }) => {
 
     return instance
   } catch (error) {
+    // Release the store's file lock so a retry can open it.
+    await closeQuietly(store)
     throw new Error(`Error initializing instance: ${error.message}`)
+  }
+}
+
+const closeQuietly = async (store) => {
+  try {
+    await store?.close()
+  } catch {
+    // already closed or never opened
   }
 }
 
@@ -683,6 +694,7 @@ export const initInstanceWithNewBlindEncryption = async ({
   newHashedPassword,
   currentHashedPassword
 }) => {
+  let store
   try {
     if (!currentHashedPassword || !newHashedPassword) {
       throw new Error('Old and new hashed passwords are required')
@@ -694,7 +706,7 @@ export const initInstanceWithNewBlindEncryption = async ({
     // to avoid an ENOENT race during Corestore.ready() on cold installs.
     await fs.promises.mkdir(barePath.join(fullPath, 'db'), { recursive: true })
 
-    const store = new Corestore(fullPath, CORE_STORE_OPTIONS)
+    store = new Corestore(fullPath, CORE_STORE_OPTIONS)
 
     if (!store) {
       throw new Error('Error creating store')
@@ -714,10 +726,23 @@ export const initInstanceWithNewBlindEncryption = async ({
     })
     instance.base.on('error', (error) => handleStorageError(instance, error))
 
-    await instance.ready()
+    try {
+      await instance.ready()
+    } catch (error) {
+      await closeQuietly(store)
+      store = null
+      if (!String(error?.message).includes('failed to rotate')) throw error
+      // An earlier, interrupted change already re-wrapped this store.
+      return await initInstance({
+        path,
+        encryptionKey,
+        hashedPassword: newHashedPassword
+      })
+    }
 
     return instance
   } catch (error) {
+    await closeQuietly(store)
     throw new Error(
       `Error initializing instance with new blind encryption: ${error.message}`
     )
@@ -957,6 +982,20 @@ export const encryptionAdd = async (key, data) => {
   if (storage?.flush) {
     await storage.flush()
   }
+}
+
+/**
+ * @param {string} key
+ * @returns {Promise<void>}
+ */
+export const encryptionRemove = async (key) => {
+  if (!isEncryptionInitialized) {
+    throw new Error('Encryption not initialised')
+  }
+
+  await encryptionInstance.remove(key)
+  await encryptionInstance.base.update()
+  await encryptionInstance.base.view.flush()
 }
 
 /**

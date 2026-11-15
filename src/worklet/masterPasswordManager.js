@@ -3,6 +3,7 @@ import { constantTimeHashCompare } from 'lockwright-lib-utils/password-check'
 import {
   encryptionAdd,
   encryptionGet,
+  encryptionRemove,
   getIsEncryptionInitialized,
   encryptionInit,
   rateLimitRecordFailure,
@@ -24,6 +25,21 @@ import { encryptVaultKeyWithHashedPassword } from './encryptVaultKeyWithHashedPa
 import { encryptVaultWithKey } from './encryptVaultWithKey'
 import { getDecryptionKey } from './getDecryptionKey'
 import { hashPassword } from './hashPassword'
+
+// Written before a password change touches any store, removed when every
+// store is re-wrapped. Holds the new salt and vault-key ciphertext, and each
+// hashed password wrapped under the other, so either password can finish an
+// interrupted change at the next unlock.
+const ROTATION_KEY = 'masterPasswordRotation'
+
+const wrapHash = (wrappingHash, hash) =>
+  encryptVaultWithKey(wrappingHash, Buffer.from(hash, 'hex').toString('base64'))
+
+const unwrapHash = (wrappingHash, box) => {
+  if (!box?.ciphertext || !box?.nonce) return undefined
+  const hash = decryptVaultKey({ ...box, hashedPassword: wrappingHash })
+  return hash ? Buffer.from(hash, 'base64').toString('hex') : undefined
+}
 
 class MasterPasswordManager {
   async ensureEncryptionInitialized() {
@@ -135,20 +151,43 @@ class MasterPasswordManager {
 
     const { ciphertext, nonce, salt } = encryptionGetRes
 
-    const hashedPassword = getDecryptionKey({
+    let hashedPassword = getDecryptionKey({
       salt,
       password: passwordBase64
     })
 
-    const decryptVaultKeyRes = decryptVaultKey({
+    let decryptVaultKeyRes = decryptVaultKey({
       ciphertext,
       nonce,
       hashedPassword
     })
 
+    const rotation = await this.getPendingRotation()
+
+    if (!decryptVaultKeyRes && rotation) {
+      hashedPassword = getDecryptionKey({
+        salt: rotation.salt,
+        password: passwordBase64
+      })
+      decryptVaultKeyRes = decryptVaultKey({
+        ciphertext: rotation.ciphertext,
+        nonce: rotation.nonce,
+        hashedPassword
+      })
+    }
+
     if (!decryptVaultKeyRes) {
       await rateLimitRecordFailure()
       throw new Error('Error decrypting vault key')
+    }
+
+    if (rotation) {
+      await this.resumeRotation({
+        rotation,
+        hashedPassword,
+        vaultKey: decryptVaultKeyRes
+      })
+      return { success: true }
     }
 
     await masterVaultInit({
@@ -223,33 +262,21 @@ class MasterPasswordManager {
     const activeVault = await activeVaultGet('vault')
     const activeVaultId = activeVault?.id
 
-    await closeVaultsInstance()
-
-    await masterVaultInitWithNewBlindEncryption({
-      encryptionKey: currentVaultKey,
-      newHashedPassword,
-      currentHashedPassword
-    })
-
-    await vaultsAdd('masterEncryption', {
+    const rotation = {
       ciphertext,
       nonce,
       salt: newSalt,
-      hashedPassword: newHashedPassword
-    })
+      oldHash: wrapHash(newHashedPassword, currentHashedPassword),
+      newHash: wrapHash(currentHashedPassword, newHashedPassword)
+    }
+    await encryptionAdd(ROTATION_KEY, rotation)
 
-    await encryptionAdd('masterPassword', {
-      ciphertext,
-      nonce,
-      salt: newSalt
-    })
-
-    // Update blind encryption for all vaults
-    await this.updateAllVaultsBlindEncryption({
-      currentHashedPassword,
+    await this.completeRotation({
+      rotation,
+      vaultKey: currentVaultKey,
       newHashedPassword,
-      activeVaultId,
-      masterEncryptionKey: currentVaultKey
+      currentHashedPassword,
+      activeVaultId
     })
 
     return {
@@ -277,12 +304,105 @@ class MasterPasswordManager {
       throw new Error('Error decrypting vault key')
     }
 
+    const rotation = await this.getPendingRotation()
+    if (rotation) {
+      await this.resumeRotation({
+        rotation,
+        hashedPassword,
+        vaultKey: decryptVaultKeyRes
+      })
+      return { success: true }
+    }
+
     await masterVaultInit({
       encryptionKey: decryptVaultKeyRes,
       hashedPassword
     })
 
     return { success: true }
+  }
+
+  async getPendingRotation() {
+    const rotation = await encryptionGet(ROTATION_KEY)
+    return rotation?.oldHash && rotation?.newHash ? rotation : null
+  }
+
+  // Finish a change that stopped partway, with whichever of the two
+  // passwords the user gave. Leaves the catalog open under the new one.
+  async resumeRotation({ rotation, hashedPassword, vaultKey }) {
+    const oldHashedPassword = unwrapHash(hashedPassword, rotation.oldHash)
+    const newHashedPassword = oldHashedPassword
+      ? hashedPassword
+      : unwrapHash(hashedPassword, rotation.newHash)
+
+    if (!newHashedPassword) {
+      throw new Error('Error decrypting vault key')
+    }
+
+    await this.completeRotation({
+      rotation,
+      vaultKey,
+      newHashedPassword,
+      currentHashedPassword: oldHashedPassword || hashedPassword
+    })
+  }
+
+  // Every step is safe to repeat: a store already under the new password
+  // opens as it is. On a throw the catalog is closed, so the next unlock
+  // takes the path that finishes the change instead of finding it open.
+  async completeRotation(params) {
+    try {
+      await this.rewrapEverything(params)
+    } catch (error) {
+      if (getIsVaultsInitialized()) {
+        try {
+          await closeVaultsInstance()
+        } catch {
+          // the change's error is the one to report
+        }
+      }
+      throw error
+    }
+  }
+
+  async rewrapEverything({
+    rotation,
+    vaultKey,
+    newHashedPassword,
+    currentHashedPassword,
+    activeVaultId
+  }) {
+    if (getIsVaultsInitialized()) {
+      await closeVaultsInstance()
+    }
+
+    await masterVaultInitWithNewBlindEncryption({
+      encryptionKey: vaultKey,
+      newHashedPassword,
+      currentHashedPassword
+    })
+
+    await vaultsAdd('masterEncryption', {
+      ciphertext: rotation.ciphertext,
+      nonce: rotation.nonce,
+      salt: rotation.salt,
+      hashedPassword: newHashedPassword
+    })
+
+    await this.updateAllVaultsBlindEncryption({
+      currentHashedPassword,
+      newHashedPassword,
+      activeVaultId,
+      masterEncryptionKey: vaultKey
+    })
+
+    await encryptionAdd('masterPassword', {
+      ciphertext: rotation.ciphertext,
+      nonce: rotation.nonce,
+      salt: rotation.salt
+    })
+
+    await encryptionRemove(ROTATION_KEY)
   }
 
   async updateAllVaultsBlindEncryption({

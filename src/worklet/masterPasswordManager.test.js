@@ -11,6 +11,7 @@ import { masterPasswordManager } from './masterPasswordManager'
 jest.mock('./appDeps', () => ({
   encryptionAdd: jest.fn(),
   encryptionGet: jest.fn(),
+  encryptionRemove: jest.fn(),
   getIsEncryptionInitialized: jest.fn(),
   encryptionInit: jest.fn(),
   rateLimitRecordFailure: jest.fn(),
