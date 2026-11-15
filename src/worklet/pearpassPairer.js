@@ -6,6 +6,26 @@ import Corestore from 'corestore'
 import { getHashedPassword } from './appDeps'
 import { getConfig } from './utils/swarm'
 
+export class VaultStoreNotEmptyError extends Error {
+  constructor() {
+    super('Pairing refused: the vault store already holds a vault')
+    this.name = 'VaultStoreNotEmptyError'
+  }
+}
+
+// Autobase sets `referrer` on its local core when it opens a store, and a
+// writer's local core has blocks. Autopass.pair on such a store never
+// resolves.
+const holdsVault = async (store) => {
+  const core = store.get({ name: 'local', active: false })
+  try {
+    await core.ready()
+    return core.length > 0 || !!(await core.getUserData('referrer'))
+  } finally {
+    await core.close()
+  }
+}
+
 export class PearPassPairer {
   constructor() {
     /**
@@ -32,6 +52,11 @@ export class PearPassPairer {
 
     if (!store) {
       throw new Error('Error creating store')
+    }
+
+    if (await holdsVault(store)) {
+      await this.cancelPairing()
+      throw new VaultStoreNotEmptyError()
     }
 
     const conf = await getConfig(store)

@@ -147,7 +147,13 @@ jest.mock('corestore', () =>
     close: jest.fn().mockResolvedValue(),
     add: jest.fn().mockResolvedValue(),
     remove: jest.fn().mockResolvedValue(),
-    get: jest.fn().mockResolvedValue({ id: 'vault-id' }),
+    // The pairer reads the local writer core: empty on a fresh store.
+    get: jest.fn(() => ({
+      ready: jest.fn().mockResolvedValue(),
+      close: jest.fn().mockResolvedValue(),
+      getUserData: jest.fn().mockResolvedValue(null),
+      length: 0
+    })),
     pairInstance: jest.fn().mockResolvedValue(),
     list: jest.fn().mockResolvedValue({
       on: (event, callback) => {
@@ -779,6 +785,50 @@ describe('appDeps module functions (excluding encryption)', () => {
       )
       expect(vaultId).toBe('vault-id')
       expect(encryptionKey).toBe('encryption-key')
+    })
+
+    test('a failed pairing says "Pairing failed:" once (#82)', async () => {
+      await appDeps.setStoragePath('/home/testuser/vaultdata')
+      await appDeps.masterVaultInit({
+        encryptionKey: 'key',
+        hashedPassword: 'pw'
+      })
+      appDeps.getVaultsInstance().get = jest.fn().mockResolvedValue({
+        value: JSON.stringify({ hashedPassword: 'hashed-pw' })
+      })
+      Autopass.pair.mockReturnValueOnce({
+        finished: jest.fn().mockRejectedValue(new Error('Pairing closed')),
+        close: jest.fn().mockResolvedValue()
+      })
+
+      await expect(
+        appDeps.pairActiveVault('vault-id/invite-code')
+      ).rejects.toThrow(/^Pairing failed: Pairing closed$/)
+    })
+
+    test('a store that holds the vault is refused with VaultStoreNotEmptyError (#82)', async () => {
+      await appDeps.setStoragePath('/home/testuser/vaultdata')
+      await appDeps.masterVaultInit({
+        encryptionKey: 'key',
+        hashedPassword: 'pw'
+      })
+      Corestore.mockImplementationOnce(() => ({
+        ready: jest.fn().mockResolvedValue(),
+        close: jest.fn().mockResolvedValue(),
+        get: jest.fn(() => ({
+          ready: jest.fn().mockResolvedValue(),
+          close: jest.fn().mockResolvedValue(),
+          getUserData: jest.fn().mockResolvedValue(Buffer.alloc(32, 1)),
+          length: 5
+        }))
+      }))
+
+      const pairsBefore = Autopass.pair.mock.calls.length
+
+      await expect(
+        appDeps.pairActiveVault('vault-id/invite-code')
+      ).rejects.toMatchObject({ name: 'VaultStoreNotEmptyError' })
+      expect(Autopass.pair.mock.calls.length).toBe(pairsBefore)
     })
   })
 
