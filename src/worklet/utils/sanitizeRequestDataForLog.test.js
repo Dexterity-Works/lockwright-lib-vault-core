@@ -1,3 +1,4 @@
+import { redactArgs } from './redact.js'
 import { sanitizeRequestDataForLog } from './sanitizeRequestDataForLog.js'
 
 describe('sanitizeRequestDataForLog', () => {
@@ -17,5 +18,16 @@ describe('sanitizeRequestDataForLog', () => {
     })
     expect(result.data.data).toBe('[REDACTED]')
     expect(result.data.folder).toBe('[REDACTED]')
+  })
+
+  test('an encrypted export does not log the plaintext vault', () => {
+    const vault = JSON.stringify({
+      records: [{ data: { title: 'Bank', password: 'hunter2' } }]
+    })
+    const result = sanitizeRequestDataForLog('ENCRYPTION_ENCRYPT_EXPORT_DATA', {
+      data: vault,
+      password: 'export-pw'
+    })
+    expect(JSON.stringify(redactArgs([result]))).not.toContain('hunter2')
   })
 })
