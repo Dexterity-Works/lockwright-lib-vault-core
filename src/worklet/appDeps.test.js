@@ -1029,6 +1029,82 @@ describe('appDeps module functions (excluding encryption)', () => {
       expect(vaults.resume).toHaveBeenCalled()
       expect(encryption.resume).toHaveBeenCalled()
     })
+
+    describe('discovery refresh after resume', () => {
+      const fakeSwarm = () => {
+        const discovery = { refresh: jest.fn().mockResolvedValue() }
+        return {
+          destroyed: false,
+          suspended: false,
+          discovery,
+          topics: () => [discovery].values()
+        }
+      }
+
+      const resumed = async () => {
+        await appDeps.setStoragePath('/home/testuser/vaultdata')
+        await appDeps.masterVaultInit({
+          encryptionKey: 'key',
+          hashedPassword: 'pw'
+        })
+        await appDeps.initActiveVaultInstance({
+          id: 'vault1',
+          encryptionKey: 'key'
+        })
+        await appDeps.encryptionInit()
+        const swarms = [
+          appDeps.getActiveVaultInstance(),
+          appDeps.getVaultsInstance(),
+          appDeps.getEncryptionInstance()
+        ].map((instance) => {
+          instance.swarm = fakeSwarm()
+          return instance.swarm
+        })
+        jest.useFakeTimers()
+        await appDeps.resumeAllInstances()
+        return swarms
+      }
+
+      afterEach(() => {
+        jest.useRealTimers()
+      })
+
+      test('looks up every topic again a few seconds after resume', async () => {
+        const swarms = await resumed()
+
+        jest.advanceTimersByTime(appDeps.RESUME_REFRESH_MS - 1)
+        for (const swarm of swarms) {
+          expect(swarm.discovery.refresh).not.toHaveBeenCalled()
+        }
+        jest.advanceTimersByTime(1)
+        for (const swarm of swarms) {
+          expect(swarm.discovery.refresh).toHaveBeenCalledTimes(1)
+        }
+      })
+
+      test('does not refresh a swarm suspended before the timer fires', async () => {
+        const swarms = await resumed()
+
+        await appDeps.suspendAllInstances()
+        for (const swarm of swarms) swarm.suspended = true
+        expect(jest.getTimerCount()).toBe(0)
+        jest.advanceTimersByTime(appDeps.RESUME_REFRESH_MS)
+        for (const swarm of swarms) {
+          expect(swarm.discovery.refresh).not.toHaveBeenCalled()
+        }
+      })
+
+      test('leaves no timer once the instances close', async () => {
+        const swarms = await resumed()
+
+        await appDeps.closeAllInstances()
+        expect(jest.getTimerCount()).toBe(0)
+        jest.advanceTimersByTime(appDeps.RESUME_REFRESH_MS)
+        for (const swarm of swarms) {
+          expect(swarm.discovery.refresh).not.toHaveBeenCalled()
+        }
+      })
+    })
   })
 
   describe('enrichRecordForClient', () => {
