@@ -9,6 +9,8 @@ import {
   activeVaultGet,
   activeVaultGetFile,
   activeVaultGetWriterKey,
+  activeVaultKeyMismatch,
+  activeVaultWrapKey,
   activeVaultList,
   activeVaultRemoveFile,
   closeActiveVaultInstance,
@@ -469,7 +471,14 @@ export const handleRpcCommand = async (req) => {
           encryptionKey: requestData?.encryptionKey
         })
 
-        req.reply(JSON.stringify({ success: true }))
+        req.reply(
+          JSON.stringify({
+            success: true,
+            data: {
+              keyMismatch: activeVaultKeyMismatch(requestData?.encryptionKey)
+            }
+          })
+        )
       } catch (error) {
         req.reply(
           JSON.stringify({
@@ -568,6 +577,23 @@ export const handleRpcCommand = async (req) => {
         req.reply(
           JSON.stringify({
             error: `Error listing records from active vault: ${error}`
+          })
+        )
+      }
+
+      break
+
+    case API.ACTIVE_VAULT_WRAP_KEY:
+      try {
+        const res = activeVaultWrapKey({
+          hashedPassword: requestData?.hashedPassword
+        })
+
+        req.reply(JSON.stringify({ data: res }))
+      } catch (error) {
+        req.reply(
+          JSON.stringify({
+            error: `Error wrapping active vault key: ${error}`
           })
         )
       }

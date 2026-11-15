@@ -82,6 +82,7 @@ export const API = {
   // 80: retired (ENCRYPTION_DECRYPT_AEGIS_EXPORT), do not reuse
   ACTIVE_VAULT_REMOVE_WRITER: 81,
   GET_VAULT_MIGRATION_STATUS: 82,
+  ACTIVE_VAULT_WRAP_KEY: 83,
   // 83 and 84 are taken on feat/vault-epoch-rekey.
   ON_STORAGE_ERROR: 85
 }

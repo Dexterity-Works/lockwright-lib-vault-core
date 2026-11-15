@@ -7,6 +7,7 @@ import BlindEncryptionSodium from 'blind-encryption-sodium'
 import Corestore from 'corestore'
 import sodium from 'sodium-native'
 
+import { encryptVaultWithKey } from './encryptVaultWithKey'
 import { getForbiddenRoots } from './getForbiddenRoots'
 import {
   generateTOTP,
@@ -1446,6 +1447,38 @@ export const activeVaultGetWriterKey = () => {
     throw notOpenError('active', 'Vault not initialised')
   }
   return b4a.toString(activeVaultInstance.writerKey, 'hex')
+}
+
+/**
+ * Wraps the open vault's own encryption key under a password hash. Autobase
+ * keeps using the key it stored when the vault was first opened, so this is
+ * the key a new wrap must hold, not the key the vault was opened with.
+ * @param {{ hashedPassword: string }} params
+ * @returns {{ ciphertext: string, nonce: string }}
+ */
+export const activeVaultWrapKey = ({ hashedPassword }) => {
+  if (!isActiveVaultInitialized) {
+    throw new Error('Vault not initialised')
+  }
+  return encryptVaultWithKey(
+    hashedPassword,
+    b4a.toString(activeVaultInstance.encryptionKey, 'base64')
+  )
+}
+
+/**
+ * True when the open vault uses a different key from the one it was opened
+ * with: its stored wrap holds the wrong key.
+ * @param {string | undefined} encryptionKey - base64
+ * @returns {boolean}
+ */
+export const activeVaultKeyMismatch = (encryptionKey) => {
+  if (!isActiveVaultInitialized || !encryptionKey) {
+    return false
+  }
+  return (
+    b4a.toString(activeVaultInstance.encryptionKey, 'base64') !== encryptionKey
+  )
 }
 
 /**

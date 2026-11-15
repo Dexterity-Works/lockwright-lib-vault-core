@@ -19,6 +19,8 @@ const mockCloseActiveVaultInstance = jest.fn()
 const mockVaultRemove = jest.fn()
 const mockVaultRemoveWriter = jest.fn()
 const mockActiveVaultList = jest.fn()
+const mockActiveVaultKeyMismatch = jest.fn()
+const mockActiveVaultWrapKey = jest.fn()
 const mockActiveVaultGetWriterKey = jest.fn()
 const mockActiveVaultGet = jest.fn()
 const mockCreateInvite = jest.fn()
@@ -69,6 +71,8 @@ jest.mock('./appDeps', () => ({
   vaultRemoveWriter: (...args) => mockVaultRemoveWriter(...args),
   activeVaultList: (...args) => mockActiveVaultList(...args),
   activeVaultGetWriterKey: (...args) => mockActiveVaultGetWriterKey(...args),
+  activeVaultKeyMismatch: (...args) => mockActiveVaultKeyMismatch(...args),
+  activeVaultWrapKey: (...args) => mockActiveVaultWrapKey(...args),
   activeVaultGet: (...args) => mockActiveVaultGet(...args),
   createInvite: (...args) => mockCreateInvite(...args),
   deleteInvite: (...args) => mockDeleteInvite(...args),
@@ -256,7 +260,8 @@ jest.mock('./api', () => {
     BLIND_MIRRORS_REMOVE_ALL: 39,
     FETCH_FAVICON: 44,
     ACTIVE_VAULT_GET_WRITER_KEY: 62,
-    ENCRYPTION_DECRYPT_BITWARDEN_EXPORT: 63
+    ENCRYPTION_DECRYPT_BITWARDEN_EXPORT: 63,
+    ACTIVE_VAULT_WRAP_KEY: 83
   }
 
   const API_BY_VALUE = Object.entries(API).reduce((acc, [key, value]) => {
@@ -634,6 +639,7 @@ describe('handleRpcCommand', () => {
   test('ACTIVE_VAULT_INIT: success path', async () => {
     parseRequestData.mockReturnValue({ id: 'vault-id', encryptionKey: 'key' })
     mockInitActiveVaultInstance.mockResolvedValue()
+    mockActiveVaultKeyMismatch.mockReturnValue(false)
 
     const reply = jest.fn()
     const req = {
@@ -651,7 +657,59 @@ describe('handleRpcCommand', () => {
     expect(reply).toHaveBeenCalledTimes(1)
 
     const payload = JSON.parse(reply.mock.calls[0][0])
-    expect(payload).toEqual({ success: true })
+    expect(payload).toEqual({ success: true, data: { keyMismatch: false } })
+  })
+
+  test('ACTIVE_VAULT_INIT: reports a key the vault does not use', async () => {
+    parseRequestData.mockReturnValue({ id: 'vault-id', encryptionKey: 'stale' })
+    mockInitActiveVaultInstance.mockResolvedValue()
+    mockActiveVaultKeyMismatch.mockReturnValue(true)
+
+    const reply = jest.fn()
+    await handleRpcCommand({
+      command: API.ACTIVE_VAULT_INIT,
+      data: { id: 'vault-id', encryptionKey: 'stale' },
+      reply
+    })
+
+    expect(mockActiveVaultKeyMismatch).toHaveBeenCalledWith('stale')
+    const payload = JSON.parse(reply.mock.calls[0][0])
+    expect(payload).toEqual({ success: true, data: { keyMismatch: true } })
+  })
+
+  test('ACTIVE_VAULT_WRAP_KEY: wraps the active vault key', async () => {
+    parseRequestData.mockReturnValue({ hashedPassword: 'hash' })
+    mockActiveVaultWrapKey.mockReturnValue({ ciphertext: 'ct', nonce: 'n' })
+
+    const reply = jest.fn()
+    await handleRpcCommand({
+      command: API.ACTIVE_VAULT_WRAP_KEY,
+      data: { hashedPassword: 'hash' },
+      reply
+    })
+
+    expect(mockActiveVaultWrapKey).toHaveBeenCalledWith({
+      hashedPassword: 'hash'
+    })
+    const payload = JSON.parse(reply.mock.calls[0][0])
+    expect(payload).toEqual({ data: { ciphertext: 'ct', nonce: 'n' } })
+  })
+
+  test('ACTIVE_VAULT_WRAP_KEY: error path', async () => {
+    parseRequestData.mockReturnValue({ hashedPassword: 'hash' })
+    mockActiveVaultWrapKey.mockImplementation(() => {
+      throw new Error('Vault not initialised')
+    })
+
+    const reply = jest.fn()
+    await handleRpcCommand({
+      command: API.ACTIVE_VAULT_WRAP_KEY,
+      data: { hashedPassword: 'hash' },
+      reply
+    })
+
+    const payload = JSON.parse(reply.mock.calls[0][0])
+    expect(payload.error).toMatch(/Error wrapping active vault key/)
   })
 
   test('ACTIVE_VAULT_GET_STATUS: returns status', async () => {
