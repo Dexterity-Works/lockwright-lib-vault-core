@@ -1181,6 +1181,20 @@ describe('a storage error inside Autobase (#54)', () => {
     appDeps.setStorageErrorListener(null)
   })
 
+  test('the wrap-key guard reports the failure with its code (#167)', async () => {
+    const vault = await appDeps.initActiveVaultInstance({
+      id: 'vault1',
+      encryptionKey: 'key'
+    })
+
+    vault.base._onError(rocksError())
+    await new Promise((resolve) => setImmediate(resolve))
+
+    expect(() => appDeps.activeVaultWrapKey({ hashedPassword: 'pw' })).toThrow(
+      expect.objectContaining({ code: 'STORAGE_CORRUPT' })
+    )
+  })
+
   test('another error is STORAGE_ERROR, and reopening the store clears it', async () => {
     const vaults = appDeps.getVaultsInstance()
 

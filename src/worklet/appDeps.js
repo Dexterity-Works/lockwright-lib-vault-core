@@ -1458,7 +1458,7 @@ export const activeVaultGetWriterKey = () => {
  */
 export const activeVaultWrapKey = ({ hashedPassword }) => {
   if (!isActiveVaultInitialized) {
-    throw new Error('Vault not initialised')
+    throw notOpenError('active', 'Vault not initialised')
   }
   return encryptVaultWithKey(
     hashedPassword,
