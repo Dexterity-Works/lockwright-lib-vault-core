@@ -83,7 +83,8 @@ export const API = {
   ACTIVE_VAULT_REMOVE_WRITER: 81,
   GET_VAULT_MIGRATION_STATUS: 82,
   ACTIVE_VAULT_WRAP_KEY: 83,
-  // 83 and 84 are taken on feat/vault-epoch-rekey.
+  // 84: unused. feat/vault-epoch-rekey also uses 83, 84 and 85; it moves to
+  // new ids before it lands (#180).
   ON_STORAGE_ERROR: 85
 }
 
