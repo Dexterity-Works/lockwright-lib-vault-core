@@ -25,7 +25,9 @@ jest.mock('lockwright-lib-utils/password-check', () => ({
 }))
 jest.mock('./getForbiddenRoots', () => ({ getForbiddenRoots: () => [] }))
 
-jest.setTimeout(60000)
+// Each test opens real Corestores and runs the KDF six to eight times: 35-60 s
+// on a loaded machine.
+jest.setTimeout(180000)
 
 const b64 = (s) => Buffer.from(s).toString('base64')
 const OLD = b64('old password')
